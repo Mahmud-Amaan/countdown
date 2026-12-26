@@ -1,16 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { playChime } from "../lib/sound";
+import { playChime, playPhaseTone, playTick } from "../lib/sound";
 import { CATEGORY_LABELS, THEMES } from "../lib/themes";
 import {
   advanceRecurrence,
   buildShareUrl,
   computeBreakdown,
   createSeedEvents,
-  downloadIcs,
+  formatClockTime,
   formatCompactRemaining,
   formatTargetDate,
+  getTodayKey,
   parseSharedEvent,
 } from "../lib/time";
 import type {
@@ -18,7 +19,9 @@ import type {
   ChimeStyle,
   CountdownEvent,
   DisplayStyle,
+  PomodoroPhase,
   QuickTimerState,
+  ThemeId,
   UnitMode,
 } from "../lib/types";
 import { ClockDisplay } from "./ClockDisplay";
@@ -26,9 +29,11 @@ import { Confetti } from "./Confetti";
 import { EventList } from "./EventList";
 import { EventModal } from "./EventModal";
 import {
+  IconActivity,
   IconBell,
-  IconCalendar,
   IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
   IconClock,
   IconEdit,
   IconKeyboard,
@@ -38,7 +43,6 @@ import {
   IconPlus,
   IconRepeat,
   IconShare,
-  IconSparkles,
   IconSun,
   IconTimer,
   IconVolume,
@@ -53,7 +57,7 @@ const STORAGE_KEYS = {
   displayStyle: "epoch.displayStyle.v1",
   colorMode: "epoch.colorMode.v1",
   chime: "epoch.chime.v1",
-  centiseconds: "epoch.centiseconds.v1",
+  tick: "epoch.tick.v1",
   timer: "epoch.quickTimer.v1",
 };
 
@@ -61,16 +65,22 @@ const DISPLAY_STYLES: { id: DisplayStyle; label: string; key: string }[] = [
   { id: "flip", label: "Flip", key: "1" },
   { id: "minimal", label: "Minimal", key: "2" },
   { id: "radial", label: "Radial", key: "3" },
-  { id: "progress", label: "Horizon", key: "4" },
+  { id: "orbit", label: "Orbit", key: "4" },
 ];
 
-const UNIT_MODES: { id: UnitMode; label: string }[] = [
-  { id: "standard", label: "D:H:M:S" },
+const UNIT_VIEWS: { id: UnitMode; label: string }[] = [
+  { id: "standard", label: "Standard" },
+  { id: "weeks", label: "Weeks" },
   { id: "hours", label: "Hours" },
-  { id: "minutes", label: "Minutes" },
-  { id: "seconds", label: "Seconds" },
-  { id: "workdays", label: "Workdays" },
+  { id: "workdays", label: "Working Days" },
+  { id: "workhours", label: "Working Hours" },
 ];
+
+const PHASE_DURATIONS: Record<PomodoroPhase, { minutes: number; label: string }> = {
+  focus: { minutes: 25, label: "Pomodoro Focus" },
+  shortBreak: { minutes: 5, label: "Short Break" },
+  longBreak: { minutes: 15, label: "Long Break" },
+};
 
 const DEFAULT_TIMER: QuickTimerState = {
   label: "Pomodoro Focus",
@@ -79,6 +89,13 @@ const DEFAULT_TIMER: QuickTimerState = {
   endTimeMs: null,
   status: "idle",
   theme: "aurora",
+  pomodoroEnabled: true,
+  pomodoroPhase: "focus",
+  pomodoroRound: 1,
+  completedSessions: 0,
+  totalFocusMinutes: 0,
+  statsDate: "",
+  laps: [],
 };
 
 export function CountdownApp() {
@@ -90,7 +107,7 @@ export function CountdownApp() {
   const [activeId, setActiveId] = useState<string>("");
   const [displayStyle, setDisplayStyle] = useState<DisplayStyle>("flip");
   const [unitMode, setUnitMode] = useState<UnitMode>("standard");
-  const [showCentiseconds, setShowCentiseconds] = useState(false);
+  const [tickEnabled, setTickEnabled] = useState(false);
   const [colorMode, setColorMode] = useState<"dark" | "light">("dark");
   const [chimeStyle, setChimeStyle] = useState<ChimeStyle>("chime");
   const [zenMode, setZenMode] = useState(false);
@@ -103,6 +120,7 @@ export function CountdownApp() {
   const [confettiTrigger, setConfettiTrigger] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimeoutRef = useRef<number | null>(null);
+  const lastTickSecondRef = useRef<number>(-1);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -116,7 +134,15 @@ export function CountdownApp() {
   useEffect(() => {
     const rafId = window.requestAnimationFrame(() => {
       const initialNow = Date.now();
+      const todayKey = getTodayKey();
       setNowMs(initialNow);
+
+      const LEGACY_SEED_IDS = new Set([
+        "seed-new-year",
+        "seed-launch",
+        "seed-weekend",
+        "seed-today",
+      ]);
 
       let loadedEvents: CountdownEvent[] = [];
       try {
@@ -124,7 +150,9 @@ export function CountdownApp() {
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            loadedEvents = parsed as CountdownEvent[];
+            loadedEvents = (parsed as CountdownEvent[]).filter(
+              (ev) => !LEGACY_SEED_IDS.has(ev.id)
+            );
           }
         }
       } catch {
@@ -146,7 +174,6 @@ export function CountdownApp() {
             loadedEvents = [shared, ...loadedEvents];
             sharedActiveId = shared.id;
             showToast(`Imported "${shared.title}"`);
-            // Clean URL without reload
             window.history.replaceState({}, "", window.location.pathname);
           }
         }
@@ -170,7 +197,7 @@ export function CountdownApp() {
       ) as DisplayStyle | null;
       if (
         savedStyle &&
-        ["flip", "minimal", "radial", "progress"].includes(savedStyle)
+        ["flip", "minimal", "radial", "orbit"].includes(savedStyle)
       ) {
         setDisplayStyle(savedStyle);
       }
@@ -187,9 +214,9 @@ export function CountdownApp() {
         setChimeStyle(savedChime);
       }
 
-      const savedCs = localStorage.getItem(STORAGE_KEYS.centiseconds);
-      if (savedCs === "true") {
-        setShowCentiseconds(true);
+      const savedTick = localStorage.getItem(STORAGE_KEYS.tick);
+      if (savedTick === "true") {
+        setTickEnabled(true);
       }
 
       try {
@@ -197,11 +224,21 @@ export function CountdownApp() {
         if (rawTimer) {
           const parsedTimer = JSON.parse(rawTimer) as QuickTimerState;
           if (parsedTimer && typeof parsedTimer.durationMs === "number") {
-            setTimer(parsedTimer);
+            const rollover = parsedTimer.statsDate !== todayKey;
+            setTimer({
+              ...DEFAULT_TIMER,
+              ...parsedTimer,
+              completedSessions: rollover ? 0 : parsedTimer.completedSessions ?? 0,
+              totalFocusMinutes: rollover ? 0 : parsedTimer.totalFocusMinutes ?? 0,
+              statsDate: todayKey,
+              laps: Array.isArray(parsedTimer.laps) ? parsedTimer.laps : [],
+            });
           }
+        } else {
+          setTimer({ ...DEFAULT_TIMER, statsDate: todayKey });
         }
       } catch {
-        // ignore
+        setTimer({ ...DEFAULT_TIMER, statsDate: todayKey });
       }
 
       setMounted(true);
@@ -239,35 +276,59 @@ export function CountdownApp() {
 
   useEffect(() => {
     if (!mounted) return;
-    localStorage.setItem(STORAGE_KEYS.centiseconds, String(showCentiseconds));
-  }, [showCentiseconds, mounted]);
+    localStorage.setItem(STORAGE_KEYS.tick, String(tickEnabled));
+  }, [tickEnabled, mounted]);
 
   useEffect(() => {
     if (!mounted) return;
     localStorage.setItem(STORAGE_KEYS.timer, JSON.stringify(timer));
   }, [timer, mounted]);
 
-  // Keep refs of latest state for the interval ticker so recurring rollovers
-  // and completion celebrations run inside the timer callback (no effect loops).
+  // Keep refs of latest state for the interval ticker
   const eventsRef = useRef(events);
   const timerRef = useRef(timer);
   const chimeRef = useRef(chimeStyle);
+  const tickRef = useRef(tickEnabled);
+  const modeRef = useRef(mode);
+  const activeIdRef = useRef(activeId);
   useEffect(() => {
     eventsRef.current = events;
     timerRef.current = timer;
     chimeRef.current = chimeStyle;
+    tickRef.current = tickEnabled;
+    modeRef.current = mode;
+    activeIdRef.current = activeId;
   });
 
-  // High-precision wall-clock ticker (faster when centiseconds or running timer)
+  // High-precision wall-clock ticker
   useEffect(() => {
     if (!mounted) return;
-    const intervalMs =
-      showCentiseconds || (mode === "timer" && timer.status === "running")
-        ? 45
-        : 200;
+    const intervalMs = mode === "timer" && timer.status === "running" ? 45 : 200;
     const id = window.setInterval(() => {
       const now = Date.now();
       setNowMs(now);
+
+      const currentSec = Math.floor(now / 1000);
+      if (currentSec !== lastTickSecondRef.current) {
+        lastTickSecondRef.current = currentSec;
+
+        if (tickRef.current) {
+          if (modeRef.current === "timer" && timerRef.current.status === "running") {
+            const rem = timerRef.current.endTimeMs
+              ? timerRef.current.endTimeMs - now
+              : timerRef.current.remainingMs;
+            playTick(rem > 0 && rem <= 10_000);
+          } else if (modeRef.current === "countdowns") {
+            const activeEv = eventsRef.current.find((e) => e.id === activeIdRef.current);
+            if (activeEv) {
+              const diff = new Date(activeEv.targetIso).getTime() - now;
+              if (diff > 0) {
+                playTick(diff <= 60_000);
+              }
+            }
+          }
+        }
+      }
 
       // Check countdown rollovers & completion celebrations
       const currentEvents = eventsRef.current;
@@ -318,24 +379,80 @@ export function CountdownApp() {
         }
       }
 
-      // Check quick timer completion
+      // Check quick timer completion (with Pomodoro auto-transition)
       const currentTimer = timerRef.current;
       if (
         currentTimer.status === "running" &&
         currentTimer.endTimeMs !== null &&
         now >= currentTimer.endTimeMs
       ) {
-        const finished: QuickTimerState = {
-          ...currentTimer,
-          remainingMs: 0,
-          endTimeMs: null,
-          status: "completed",
-        };
-        timerRef.current = finished;
-        setTimer(finished);
-        setConfettiTrigger((c) => c + 1);
-        playChime(chimeRef.current);
-        showToast(`${currentTimer.label} complete!`);
+        const todayKey = getTodayKey();
+        const isSameDay = currentTimer.statsDate === todayKey;
+        let completedSessions = isSameDay ? currentTimer.completedSessions ?? 0 : 0;
+        let totalFocusMinutes = isSameDay ? currentTimer.totalFocusMinutes ?? 0 : 0;
+        const currentPhase = currentTimer.pomodoroPhase ?? "focus";
+        const currentRound = currentTimer.pomodoroRound ?? 1;
+
+        if (currentPhase === "focus" || !currentTimer.pomodoroEnabled) {
+          completedSessions += 1;
+          totalFocusMinutes += Math.max(1, Math.round(currentTimer.durationMs / 60_000));
+        }
+
+        if (currentTimer.pomodoroEnabled) {
+          const nextPhase: PomodoroPhase =
+            currentPhase === "focus"
+              ? completedSessions % 4 === 0
+                ? "longBreak"
+                : "shortBreak"
+              : "focus";
+          const nextRound = currentPhase === "focus" ? currentRound : currentRound + 1;
+          const nextCfg = PHASE_DURATIONS[nextPhase];
+          const nextMs = nextCfg.minutes * 60 * 1000;
+
+          const transitioned: QuickTimerState = {
+            ...currentTimer,
+            label: nextCfg.label,
+            durationMs: nextMs,
+            remainingMs: nextMs,
+            endTimeMs: null,
+            status: "idle",
+            pomodoroPhase: nextPhase,
+            pomodoroRound: nextRound,
+            completedSessions,
+            totalFocusMinutes,
+            statsDate: todayKey,
+            laps: [],
+          };
+          timerRef.current = transitioned;
+          setTimer(transitioned);
+          setConfettiTrigger((c) => c + 1);
+          if (currentPhase === "focus") {
+            playChime(chimeRef.current);
+          } else {
+            playPhaseTone();
+          }
+          showToast(
+            currentPhase === "focus"
+              ? `Focus complete! Next: ${nextCfg.label} (${nextCfg.minutes}m)`
+              : `Break finished! Ready for focus round ${nextRound}.`
+          );
+        } else {
+          const finished: QuickTimerState = {
+            ...currentTimer,
+            remainingMs: 0,
+            endTimeMs: null,
+            status: "completed",
+            completedSessions,
+            totalFocusMinutes,
+            statsDate: todayKey,
+          };
+          timerRef.current = finished;
+          setTimer(finished);
+          setConfettiTrigger((c) => c + 1);
+          playChime(chimeRef.current);
+          showToast(`${currentTimer.label} complete!`);
+        }
+
         if (
           typeof Notification !== "undefined" &&
           Notification.permission === "granted"
@@ -347,7 +464,7 @@ export function CountdownApp() {
       }
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [mounted, showCentiseconds, mode, timer.status, showToast]);
+  }, [mounted, mode, timer.status, showToast]);
 
   const liveTimerRemainingMs = useMemo(() => {
     if (timer.status === "running" && timer.endTimeMs !== null) {
@@ -367,8 +484,18 @@ export function CountdownApp() {
 
   const activeBreakdown = useMemo(() => {
     if (!activeEvent) return null;
-    return computeBreakdown(activeEvent.targetIso, activeEvent.createdAtIso, nowMs);
+    return computeBreakdown(
+      activeEvent.targetIso,
+      activeEvent.createdAtIso,
+      nowMs,
+      activeEvent.workDays,
+      activeEvent.workHoursPerDay
+    );
   }, [activeEvent, nowMs]);
+
+  const isFinalMinute = Boolean(
+    activeBreakdown && !activeBreakdown.isPast && activeBreakdown.totalSeconds <= 60
+  );
 
   // Update document title with live countdown
   useEffect(() => {
@@ -381,12 +508,9 @@ export function CountdownApp() {
         2,
         "0"
       )} — ${timer.label} | Epoch`;
-      return;
-    }
-    if (activeEvent && activeBreakdown) {
-      document.title = `${formatCompactRemaining(activeBreakdown)} — ${
-        activeEvent.title
-      } | Epoch`;
+    } else if (activeEvent && activeBreakdown) {
+      document.title = `${formatCompactRemaining(activeBreakdown)} — ${activeEvent.title
+        } | Epoch`;
     } else {
       document.title = "Epoch — Precision Countdown";
     }
@@ -399,7 +523,10 @@ export function CountdownApp() {
         const rem = prev.endTimeMs ? Math.max(0, prev.endTimeMs - Date.now()) : prev.remainingMs;
         return { ...prev, remainingMs: rem, endTimeMs: null, status: "paused" };
       }
-      const baseMs = prev.status === "completed" || prev.remainingMs <= 0 ? prev.durationMs : prev.remainingMs;
+      const baseMs =
+        prev.status === "completed" || prev.remainingMs <= 0
+          ? prev.durationMs
+          : prev.remainingMs;
       return {
         ...prev,
         remainingMs: baseMs,
@@ -415,6 +542,7 @@ export function CountdownApp() {
       remainingMs: prev.durationMs,
       endTimeMs: null,
       status: "idle",
+      laps: [],
     }));
   }, []);
 
@@ -427,6 +555,8 @@ export function CountdownApp() {
       remainingMs: ms,
       endTimeMs: null,
       status: "idle",
+      pomodoroEnabled: false,
+      laps: [],
     }));
   }, []);
 
@@ -459,30 +589,85 @@ export function CountdownApp() {
         remainingMs: ms,
         endTimeMs: null,
         status: "idle",
+        pomodoroEnabled: false,
+        laps: [],
       }));
     },
     []
   );
 
+  const handleTogglePomodoro = useCallback(() => {
+    setTimer((prev) => {
+      const nextEnabled = !prev.pomodoroEnabled;
+      if (nextEnabled) {
+        const cfg = PHASE_DURATIONS.focus;
+        const ms = cfg.minutes * 60 * 1000;
+        return {
+          ...prev,
+          pomodoroEnabled: true,
+          pomodoroPhase: "focus",
+          label: cfg.label,
+          durationMs: ms,
+          remainingMs: ms,
+          endTimeMs: null,
+          status: "idle",
+          laps: [],
+        };
+      }
+      return { ...prev, pomodoroEnabled: false };
+    });
+  }, []);
+
+  const handleSelectPhase = useCallback((phase: PomodoroPhase) => {
+    const cfg = PHASE_DURATIONS[phase];
+    const ms = cfg.minutes * 60 * 1000;
+    setTimer((prev) => ({
+      ...prev,
+      pomodoroPhase: phase,
+      label: cfg.label,
+      durationMs: ms,
+      remainingMs: ms,
+      endTimeMs: null,
+      status: "idle",
+      laps: [],
+    }));
+  }, []);
+
+  const handleTimerThemeChange = useCallback((theme: ThemeId) => {
+    setTimer((prev) => ({ ...prev, theme }));
+  }, []);
+
+  const handleRecordLap = useCallback(() => {
+    setTimer((prev) => {
+      if (prev.status !== "running" || prev.endTimeMs === null) return prev;
+      const now = Date.now();
+      const rem = Math.max(0, prev.endTimeMs - now);
+      const elapsed = Math.max(0, prev.durationMs - rem);
+      const nextLap = {
+        id: `lap-${crypto.randomUUID().slice(0, 8)}`,
+        remainingMs: rem,
+        elapsedMs: elapsed,
+        timestamp: now,
+      };
+      return { ...prev, laps: [nextLap, ...(prev.laps ?? [])].slice(0, 20) };
+    });
+  }, []);
+
   // Event CRUD handlers
   const handleSaveEvent = useCallback(
     (event: CountdownEvent) => {
+      const existed = eventsRef.current.some((e) => e.id === event.id);
       setEvents((prev) => {
-        const exists = prev.some((e) => e.id === event.id);
-        if (exists) {
+        if (prev.some((e) => e.id === event.id)) {
           return prev.map((e) => (e.id === event.id ? event : e));
         }
         return [event, ...prev];
       });
       setActiveId(event.id);
       setMode("countdowns");
-      showToast(
-        events.some((e) => e.id === event.id)
-          ? `Updated "${event.title}"`
-          : `Created "${event.title}"`
-      );
+      showToast(existed ? `Updated "${event.title}"` : `Created "${event.title}"`);
     },
-    [events, showToast]
+    [showToast]
   );
 
   const handleDeleteEvent = useCallback(
@@ -534,20 +719,6 @@ export function CountdownApp() {
     [showToast]
   );
 
-  const handleExportIcs = useCallback(
-    (event: CountdownEvent) => {
-      downloadIcs(event);
-      showToast(`Exported "${event.title}.ics"`);
-    },
-    [showToast]
-  );
-
-  const handleTestCelebration = useCallback(() => {
-    setConfettiTrigger((c) => c + 1);
-    playChime(chimeStyle === "none" ? "chime" : chimeStyle);
-    showToast("Celebration preview!");
-  }, [chimeStyle, showToast]);
-
   const handleRequestNotifications = useCallback(async () => {
     if (typeof Notification === "undefined") {
       showToast("Notifications not supported in this browser");
@@ -569,9 +740,9 @@ export function CountdownApp() {
     setZenMode((prev) => {
       const next = !prev;
       if (next && document.documentElement.requestFullscreen) {
-        void document.documentElement.requestFullscreen().catch(() => {});
+        void document.documentElement.requestFullscreen().catch(() => { });
       } else if (!next && document.fullscreenElement && document.exitFullscreen) {
-        void document.exitFullscreen().catch(() => {});
+        void document.exitFullscreen().catch(() => { });
       }
       return next;
     });
@@ -582,8 +753,32 @@ export function CountdownApp() {
     const next = order[(order.indexOf(chimeStyle) + 1) % order.length];
     setChimeStyle(next);
     if (next !== "none") playChime(next);
-    showToast(`Sound: ${next === "none" ? "Muted" : next[0].toUpperCase() + next.slice(1)}`);
+    showToast(
+      `Sound: ${next === "none" ? "Muted" : next[0].toUpperCase() + next.slice(1)}`
+    );
   }, [chimeStyle, showToast]);
+
+  const toggleTick = useCallback(() => {
+    setTickEnabled((prev) => {
+      const next = !prev;
+      if (next) playTick(false);
+      showToast(next ? "Mechanical tick sound enabled" : "Tick sound muted");
+      return next;
+    });
+  }, [showToast]);
+
+  const currentUnitIndex = useMemo(() => {
+    const idx = UNIT_VIEWS.findIndex((u) => u.id === unitMode);
+    return idx >= 0 ? idx : 0;
+  }, [unitMode]);
+
+  const stepUnitView = useCallback(
+    (delta: number) => {
+      const nextIndex = (currentUnitIndex + delta + UNIT_VIEWS.length) % UNIT_VIEWS.length;
+      setUnitMode(UNIT_VIEWS[nextIndex].id);
+    },
+    [currentUnitIndex]
+  );
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -602,7 +797,7 @@ export function CountdownApp() {
         if (zenMode) {
           setZenMode(false);
           if (document.fullscreenElement && document.exitFullscreen) {
-            void document.exitFullscreen().catch(() => {});
+            void document.exitFullscreen().catch(() => { });
           }
         }
         return;
@@ -618,14 +813,27 @@ export function CountdownApp() {
       } else if (lower === "f") {
         e.preventDefault();
         toggleFullscreen();
+      } else if (lower === "t") {
+        e.preventDefault();
+        toggleTick();
+      } else if (e.key === "ArrowLeft" && mode === "countdowns") {
+        e.preventDefault();
+        stepUnitView(-1);
+      } else if (e.key === "ArrowRight" && mode === "countdowns") {
+        e.preventDefault();
+        stepUnitView(1);
       } else if (e.key === "1") {
         setDisplayStyle("flip");
+        setUnitMode("standard");
       } else if (e.key === "2") {
         setDisplayStyle("minimal");
+        setUnitMode("standard");
       } else if (e.key === "3") {
         setDisplayStyle("radial");
+        setUnitMode("standard");
       } else if (e.key === "4") {
-        setDisplayStyle("progress");
+        setDisplayStyle("orbit");
+        setUnitMode("standard");
       } else if (e.key === " " && mode === "timer") {
         e.preventDefault();
         handleTimerStartPause();
@@ -636,7 +844,7 @@ export function CountdownApp() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [modalOpen, zenMode, mode, toggleFullscreen, handleTimerStartPause]);
+  }, [modalOpen, zenMode, mode, toggleFullscreen, toggleTick, handleTimerStartPause, stepUnitView]);
 
   // Avoid SSR/hydration mismatch with wall-clock time
   if (!mounted) {
@@ -657,12 +865,21 @@ export function CountdownApp() {
       className="relative min-h-screen overflow-x-clip bg-[var(--bg)] text-[var(--fg)] transition-colors duration-300"
       style={{ ["--accent" as string]: activeTheme.accent }}
     >
-      {/* Ambient radial background glow */}
+      {/* Subtle architectural dot-grid backdrop */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 -z-0 transition-all duration-700"
+        className="pointer-events-none fixed inset-0 z-0 bg-dot-grid opacity-55"
+      />
+
+      {/* Ambient radial background glow (intensifies in final minute) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 transition-all duration-700"
         style={{
-          background: `radial-gradient(60% 45% at 50% 18%, ${activeTheme.glow} 0%, transparent 72%)`,
+          background: isFinalMinute
+            ? `radial-gradient(65% 50% at 50% 22%, ${activeTheme.glow} 0%, transparent 72%)`
+            : `radial-gradient(58% 44% at 50% 16%, ${activeTheme.glow} 0%, transparent 72%)`,
+          opacity: isFinalMinute ? 1 : 0.85,
         }}
       />
 
@@ -670,15 +887,14 @@ export function CountdownApp() {
       <Confetti trigger={confettiTrigger} accentColor={activeTheme.accent} />
 
       <div
-        className={`relative z-10 mx-auto w-full transition-all duration-300 ${
-          zenMode
+        className={`relative z-10 mx-auto w-full transition-all duration-300 ${zenMode
             ? "flex min-h-screen flex-col items-center justify-center px-6 py-10 max-w-6xl"
             : "max-w-5xl px-4 sm:px-6 lg:px-8 pt-5 pb-20"
-        }`}
+          }`}
       >
         {/* Top bar */}
         {!zenMode && (
-          <header className="flex flex-wrap items-center justify-between gap-3 mb-10 sm:mb-14">
+          <header className="flex flex-wrap items-center justify-between gap-3 mb-10 sm:mb-12">
             <div className="flex items-center gap-3">
               <div
                 className="flex h-9 w-9 items-center justify-center rounded-xl shadow-lg"
@@ -687,8 +903,17 @@ export function CountdownApp() {
                 <IconClock width={19} height={19} className="text-zinc-950" />
               </div>
               <div>
-                <div className="text-base font-bold tracking-tight leading-none">
-                  Epoch
+                <div className="flex items-center gap-2">
+                  <span className="text-base font-bold tracking-tight leading-none">
+                    Amaan
+                  </span>
+                  <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-2 py-0.5 text-[10px] font-mono tabular-nums text-[var(--fg-subtle)]">
+                    <span
+                      className="h-1.5 w-1.5 rounded-full animate-precision-pulse"
+                      style={{ background: activeTheme.accent }}
+                    />
+                    {formatClockTime(nowMs, activeEvent?.timezone)}
+                  </span>
                 </div>
                 <div className="text-[10px] font-mono uppercase tracking-[0.24em] text-[var(--fg-subtle)] mt-0.5">
                   Precision Time
@@ -704,11 +929,10 @@ export function CountdownApp() {
               <button
                 type="button"
                 onClick={() => setMode("countdowns")}
-                className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${
-                  mode === "countdowns"
+                className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${mode === "countdowns"
                     ? "bg-[var(--fg)] text-[var(--bg)] shadow-sm"
                     : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
-                }`}
+                  }`}
               >
                 <IconClock width={13} height={13} />
                 Countdowns
@@ -716,11 +940,10 @@ export function CountdownApp() {
               <button
                 type="button"
                 onClick={() => setMode("timer")}
-                className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${
-                  mode === "timer"
+                className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${mode === "timer"
                     ? "bg-[var(--fg)] text-[var(--bg)] shadow-sm"
                     : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
-                }`}
+                  }`}
               >
                 <IconTimer width={13} height={13} />
                 Timer
@@ -731,8 +954,20 @@ export function CountdownApp() {
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                onClick={toggleTick}
+                title={`Mechanical tick: ${tickEnabled ? "On" : "Off"} (T)`}
+                aria-label="Toggle mechanical tick sound"
+                className={`flex h-9 w-9 items-center justify-center rounded-full border transition cursor-pointer ${tickEnabled
+                    ? "border-[var(--accent)] bg-[var(--surface-elevated)] text-[var(--accent)]"
+                    : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)]"
+                  }`}
+              >
+                <IconActivity width={15} height={15} />
+              </button>
+              <button
+                type="button"
                 onClick={cycleChime}
-                title={`Sound: ${chimeStyle} (click to cycle)`}
+                title={`Chime: ${chimeStyle} (click to cycle)`}
                 aria-label="Toggle sound chime"
                 className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
               >
@@ -762,7 +997,7 @@ export function CountdownApp() {
                 onClick={() => setShowShortcuts(true)}
                 title="Keyboard shortcuts (?)"
                 aria-label="Show keyboard shortcuts"
-                className="hidden sm:flex h-9 w-9 items-center justify-center rounded-full border border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
+                className="hidden md:flex h-9 w-9 items-center justify-center rounded-full border border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
               >
                 <IconKeyboard width={16} height={16} />
               </button>
@@ -811,11 +1046,10 @@ export function CountdownApp() {
             <main className="w-full">
               {/* Hero countdown card */}
               <div
-                className={`${
-                  zenMode
+                className={`${zenMode
                     ? "text-center"
-                    : "rounded-[2rem] border border-[var(--card-border)] bg-[var(--surface)]/80 backdrop-blur-xl p-6 sm:p-10 shadow-[0_32px_90px_-42px_rgba(0,0,0,0.65)] text-center"
-                }`}
+                    : "rounded-[2rem] border border-[var(--card-border)] bg-[var(--surface)] backdrop-blur-xl p-6 sm:p-10 shadow-[0_32px_90px_-42px_rgba(0,0,0,0.68)] text-center"
+                  }`}
               >
                 {/* Badge row */}
                 <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
@@ -848,11 +1082,10 @@ export function CountdownApp() {
 
                 {/* Title & subtitle */}
                 <h1
-                  className={`font-semibold tracking-tight text-[var(--fg)] ${
-                    zenMode
+                  className={`font-semibold tracking-tight text-[var(--fg)] ${zenMode
                       ? "text-3xl sm:text-5xl md:text-6xl"
                       : "text-2xl sm:text-4xl md:text-5xl"
-                  }`}
+                    }`}
                 >
                   {activeEvent.title}
                 </h1>
@@ -865,45 +1098,44 @@ export function CountdownApp() {
                   {formatTargetDate(activeEvent.targetIso, activeEvent.timezone)}
                 </p>
 
-                {/* Live clock centerpiece */}
-                <div className="my-5 sm:my-7">
-                  <ClockDisplay
-                    breakdown={activeBreakdown}
-                    displayStyle={displayStyle}
-                    theme={activeTheme}
-                    showCentiseconds={showCentiseconds}
-                    unitMode={unitMode}
-                    zen={zenMode}
-                  />
+                {/* Live clock centerpiece with < > unit view controls */}
+                <div className="relative my-5 sm:my-7 flex items-center justify-center gap-2 sm:gap-5">
+                  <button
+                    type="button"
+                    onClick={() => stepUnitView(-1)}
+                    aria-label="Previous unit view"
+                    title="Previous unit view (←)"
+                    className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full border border-[var(--card-border)] bg-[var(--surface-elevated)]/80 text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-[var(--accent)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
+                  >
+                    <IconChevronLeft width={18} height={18} />
+                  </button>
+
+                  <div className="flex-1 min-w-0">
+                    <ClockDisplay
+                      breakdown={activeBreakdown}
+                      displayStyle={displayStyle}
+                      theme={activeTheme}
+                      unitMode={unitMode}
+                      zen={zenMode}
+                      isFinalMinute={isFinalMinute}
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => stepUnitView(1)}
+                    aria-label="Next unit view"
+                    title="Next unit view (→)"
+                    className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full border border-[var(--card-border)] bg-[var(--surface-elevated)]/80 text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-[var(--accent)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
+                  >
+                    <IconChevronRight width={18} height={18} />
+                  </button>
                 </div>
 
-                {/* Thin progress strip (when not in progress style & not Zen) */}
-                {!zenMode && displayStyle !== "progress" && unitMode === "standard" && (
-                  <div className="mx-auto max-w-md mb-6">
-                    <div className="flex items-center justify-between text-[11px] font-mono text-[var(--fg-subtle)] mb-1.5">
-                      <span>{activeBreakdown.progress.toFixed(1)}% elapsed</span>
-                      <span>
-                        {activeBreakdown.isPast
-                          ? "Target reached"
-                          : `${activeBreakdown.workdays.toLocaleString()} workdays left`}
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ring-track)]">
-                      <div
-                        className="h-full rounded-full transition-[width] duration-300 ease-out"
-                        style={{
-                          width: `${Math.max(2, activeBreakdown.progress)}%`,
-                          background: activeTheme.gradient,
-                        }}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Style switcher + controls */}
+                {/* Style pills + Share / Edit */}
                 {!zenMode && (
                   <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-5 border-t border-[var(--card-border)]">
-                    {/* Clock style pills */}
+                    {/* Clock style pills (Flip, Minimal, Radial, Orbit) */}
                     <div className="flex flex-wrap items-center justify-center gap-1 rounded-full border border-[var(--card-border)] bg-[var(--surface-elevated)] p-1">
                       {DISPLAY_STYLES.map((s) => (
                         <button
@@ -913,44 +1145,22 @@ export function CountdownApp() {
                             setDisplayStyle(s.id);
                             setUnitMode("standard");
                           }}
-                          className={`rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer ${
-                            displayStyle === s.id && unitMode === "standard"
-                              ? "bg-[var(--fg)] text-[var(--bg)]"
+                          className={`rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer ${displayStyle === s.id && unitMode === "standard"
+                              ? "bg-[var(--fg)] text-[var(--bg)] shadow-sm"
                               : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
-                          }`}
+                            }`}
                         >
                           {s.label}
                         </button>
                       ))}
                     </div>
 
-                    {/* Unit mode + quick actions */}
-                    <div className="flex flex-wrap items-center justify-center gap-1.5">
-                      <select
-                        value={unitMode}
-                        onChange={(e) => setUnitMode(e.target.value as UnitMode)}
-                        aria-label="Time display unit"
-                        className="rounded-full border border-[var(--card-border)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs text-[var(--fg-muted)] outline-none focus:border-[var(--accent)] cursor-pointer"
-                      >
-                        {UNIT_MODES.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            View: {u.label}
-                          </option>
-                        ))}
-                      </select>
-
-                      <button
-                        type="button"
-                        onClick={() => setShowCentiseconds((v) => !v)}
-                        title="Toggle centiseconds precision"
-                        className={`rounded-full border px-3 py-1.5 text-xs font-mono transition cursor-pointer ${
-                          showCentiseconds
-                            ? "border-[var(--accent)] text-[var(--accent)] bg-[var(--surface-elevated)]"
-                            : "border-[var(--card-border)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
-                        }`}
-                      >
-                        .ms
-                      </button>
+                    <div className="flex items-center gap-2">
+                      {unitMode !== "standard" && (
+                        <span className="text-[11px] font-mono uppercase tracking-wider text-[var(--fg-subtle)] mr-1">
+                          {UNIT_VIEWS[currentUnitIndex].label}
+                        </span>
+                      )}
 
                       <button
                         type="button"
@@ -964,16 +1174,6 @@ export function CountdownApp() {
 
                       <button
                         type="button"
-                        onClick={() => handleExportIcs(activeEvent)}
-                        title="Download .ics calendar event"
-                        aria-label="Download calendar file"
-                        className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--card-border)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
-                      >
-                        <IconCalendar width={14} height={14} />
-                      </button>
-
-                      <button
-                        type="button"
                         onClick={() => {
                           setEditingEvent(activeEvent);
                           setModalOpen(true);
@@ -983,16 +1183,6 @@ export function CountdownApp() {
                         className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--card-border)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
                       >
                         <IconEdit width={14} height={14} />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleTestCelebration}
-                        title="Preview completion celebration"
-                        aria-label="Preview celebration"
-                        className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--card-border)] text-[var(--fg-muted)] hover:text-[var(--accent)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
-                      >
-                        <IconSparkles width={14} height={14} />
                       </button>
                     </div>
                   </div>
@@ -1017,7 +1207,6 @@ export function CountdownApp() {
                   onDelete={handleDeleteEvent}
                   onTogglePin={handleTogglePin}
                   onShare={handleShare}
-                  onExportIcs={handleExportIcs}
                 />
               )}
             </main>
@@ -1029,28 +1218,41 @@ export function CountdownApp() {
               <p className="mt-1 text-sm text-[var(--fg-muted)]">
                 Create your first moment to start tracking time with precision.
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingEvent(null);
-                  setModalOpen(true);
-                }}
-                className="mt-6 inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold text-zinc-950 cursor-pointer"
-                style={{ background: activeTheme.gradient }}
-              >
-                <IconPlus width={15} height={15} />
-                Create Countdown
-              </button>
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingEvent(null);
+                    setModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold text-zinc-950 cursor-pointer"
+                  style={{ background: activeTheme.gradient }}
+                >
+                  <IconPlus width={15} height={15} />
+                  Create Countdown
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const seeded = createSeedEvents(Date.now());
+                    setEvents(seeded);
+                    setActiveId(seeded[0].id);
+                    showToast("Loaded SSC Exam countdown");
+                  }}
+                  className="inline-flex items-center gap-2 rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-5 py-2.5 text-sm font-medium text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+                >
+                  Load SSC Exam
+                </button>
+              </div>
             </div>
           )
         ) : (
           <main className="w-full">
             <div
-              className={`${
-                zenMode
+              className={`${zenMode
                   ? ""
-                  : "rounded-[2rem] border border-[var(--card-border)] bg-[var(--surface)]/80 backdrop-blur-xl p-6 sm:p-10 shadow-[0_32px_90px_-42px_rgba(0,0,0,0.65)]"
-              }`}
+                  : "rounded-[2rem] border border-[var(--card-border)] bg-[var(--surface)] backdrop-blur-xl p-6 sm:p-10 shadow-[0_32px_90px_-42px_rgba(0,0,0,0.68)]"
+                }`}
             >
               <QuickTimer
                 timer={timer}
@@ -1060,6 +1262,10 @@ export function CountdownApp() {
                 onSelectPreset={handleTimerPreset}
                 onAddTime={handleTimerAddTime}
                 onSetCustom={handleTimerCustom}
+                onTogglePomodoro={handleTogglePomodoro}
+                onSelectPhase={handleSelectPhase}
+                onThemeChange={handleTimerThemeChange}
+                onRecordLap={handleRecordLap}
               />
             </div>
 
@@ -1074,7 +1280,11 @@ export function CountdownApp() {
                   Enable desktop alerts
                 </button>
                 <span className="font-mono">
-                  Press <kbd className="rounded border border-[var(--card-border)] px-1.5 py-0.5 text-[10px]">Space</kbd> to start/pause
+                  Press{" "}
+                  <kbd className="rounded border border-[var(--card-border)] px-1.5 py-0.5 text-[10px]">
+                    Space
+                  </kbd>{" "}
+                  to start/pause
                 </span>
               </div>
             )}
@@ -1086,7 +1296,11 @@ export function CountdownApp() {
           <footer className="mt-16 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[var(--fg-subtle)] border-t border-[var(--card-border)] pt-6">
             <span>Epoch — Wall-clock precision countdowns &amp; focus timer</span>
             <span className="font-mono">
-              Saved locally · Zero sign-up · Press <kbd className="rounded border border-[var(--card-border)] px-1.5 py-0.5">?</kbd> for shortcuts
+              Saved locally · Zero sign-up · Press{" "}
+              <kbd className="rounded border border-[var(--card-border)] px-1.5 py-0.5">
+                ?
+              </kbd>{" "}
+              for shortcuts
             </span>
           </footer>
         )}
@@ -1107,7 +1321,7 @@ export function CountdownApp() {
           onClick={() => setShowShortcuts(false)}
         >
           <div
-            className="w-full max-w-sm rounded-3xl border border-[var(--card-border)] bg-[var(--surface-elevated)] p-6 shadow-2xl"
+            className="w-full max-w-sm rounded-3xl border border-[var(--card-border)] bg-[var(--surface-elevated)] p-6 shadow-2xl animate-panel-in"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-4">
@@ -1127,7 +1341,9 @@ export function CountdownApp() {
               {[
                 { key: "N", desc: "New countdown" },
                 { key: "F", desc: "Toggle Zen fullscreen" },
+                { key: "← / →", desc: "Previous / next view" },
                 { key: "1–4", desc: "Switch clock style" },
+                { key: "T", desc: "Toggle mechanical tick" },
                 { key: "Space", desc: "Start / pause quick timer" },
                 { key: "?", desc: "Toggle shortcuts help" },
                 { key: "Esc", desc: "Close modal / exit Zen" },

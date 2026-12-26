@@ -1,6 +1,10 @@
-export type DisplayStyle = "flip" | "minimal" | "radial" | "progress";
+export type DisplayStyle = "flip" | "minimal" | "radial" | "orbit";
 
 export type AppMode = "countdowns" | "timer";
+
+export type SortMode = "soonest" | "progress" | "title";
+
+export type PomodoroPhase = "focus" | "shortBreak" | "longBreak";
 
 export type ThemeId =
   | "aurora"
@@ -24,7 +28,7 @@ export type Recurrence = "none" | "daily" | "weekly" | "monthly" | "yearly";
 
 export type ChimeStyle = "chime" | "bell" | "pulse" | "none";
 
-export type UnitMode = "standard" | "hours" | "minutes" | "seconds" | "workdays";
+export type UnitMode = "standard" | "weeks" | "hours" | "workdays" | "workhours";
 
 export interface CountdownEvent {
   id: string;
@@ -43,8 +47,19 @@ export interface CountdownEvent {
   pinned?: boolean;
   /** Optional display timezone (IANA name, e.g. "UTC", "America/New_York") */
   timezone?: string;
+  /** Working days of the week (0=Sun .. 6=Sat). Defaults to Sun–Thu [0,1,2,3,4] */
+  workDays?: number[];
+  /** Working hours per working day. Defaults to 8 */
+  workHoursPerDay?: number;
   /** Track whether completion celebration has already fired for this target */
   celebratedTargetIso?: string;
+}
+
+export interface TimerLap {
+  id: string;
+  remainingMs: number;
+  elapsedMs: number;
+  timestamp: number;
 }
 
 export interface QuickTimerState {
@@ -55,6 +70,15 @@ export interface QuickTimerState {
   endTimeMs: number | null;
   status: "idle" | "running" | "paused" | "completed";
   theme: ThemeId;
+  /** Multi-phase Pomodoro auto-cycle support */
+  pomodoroEnabled?: boolean;
+  pomodoroPhase?: PomodoroPhase;
+  pomodoroRound?: number;
+  completedSessions?: number;
+  totalFocusMinutes?: number;
+  /** Last date (YYYY-MM-DD) for daily stats rollover */
+  statsDate?: string;
+  laps?: TimerLap[];
 }
 
 export interface TimeBreakdown {
@@ -72,4 +96,7 @@ export interface TimeBreakdown {
   totalMinutes: number;
   totalSeconds: number;
   workdays: number;
+  workHours: number;
+  workHoursPerDay: number;
+  workDays: number[];
 }

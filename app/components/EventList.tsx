@@ -7,9 +7,8 @@ import {
   formatCompactRemaining,
   formatTargetDate,
 } from "../lib/time";
-import type { CategoryId, CountdownEvent } from "../lib/types";
+import type { CategoryId, CountdownEvent, SortMode } from "../lib/types";
 import {
-  IconCalendar,
   IconCopy,
   IconEdit,
   IconPin,
@@ -29,7 +28,6 @@ interface EventListProps {
   onDelete: (id: string) => void;
   onTogglePin: (id: string) => void;
   onShare: (event: CountdownEvent) => void;
-  onExportIcs: (event: CountdownEvent) => void;
 }
 
 export function EventList({
@@ -42,10 +40,10 @@ export function EventList({
   onDelete,
   onTogglePin,
   onShare,
-  onExportIcs,
 }: EventListProps) {
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<CategoryId | "all">("all");
+  const [sortMode, setSortMode] = useState<SortMode>("soonest");
 
   const sortedAndFiltered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -65,9 +63,17 @@ export function EventList({
         if (Boolean(a.pinned) !== Boolean(b.pinned)) {
           return a.pinned ? -1 : 1;
         }
+        if (sortMode === "title") {
+          return a.title.localeCompare(b.title);
+        }
+        if (sortMode === "progress") {
+          const pa = computeBreakdown(a.targetIso, a.createdAtIso, nowMs).progress;
+          const pb = computeBreakdown(b.targetIso, b.createdAtIso, nowMs).progress;
+          return pb - pa;
+        }
         return new Date(a.targetIso).getTime() - new Date(b.targetIso).getTime();
       });
-  }, [events, query, categoryFilter]);
+  }, [events, query, categoryFilter, sortMode, nowMs]);
 
   const usedCategories = useMemo(() => {
     const set = new Set<CategoryId>(events.map((e) => e.category));
@@ -86,8 +92,8 @@ export function EventList({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {events.length > 2 && (
+        {events.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <IconSearch
                 width={14}
@@ -99,11 +105,22 @@ export function EventList({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search..."
-                className="w-40 sm:w-48 rounded-full border border-[var(--card-border)] bg-[var(--surface)] pl-8 pr-3 py-1.5 text-xs text-[var(--fg)] placeholder:text-[var(--fg-subtle)] outline-none focus:border-[var(--accent)] transition"
+                className="w-36 sm:w-44 rounded-full border border-[var(--card-border)] bg-[var(--surface)] pl-8 pr-3 py-1.5 text-xs text-[var(--fg)] placeholder:text-[var(--fg-subtle)] outline-none focus:border-[var(--accent)] transition"
               />
             </div>
-          )}
-        </div>
+
+            <select
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as SortMode)}
+              aria-label="Sort countdowns"
+              className="rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--fg-muted)] outline-none focus:border-[var(--accent)] cursor-pointer"
+            >
+              <option value="soonest">Sort: Soonest</option>
+              <option value="progress">Sort: Most Progress</option>
+              <option value="title">Sort: A–Z</option>
+            </select>
+          </div>
+        )}
       </div>
 
       {usedCategories.length > 1 && (
@@ -211,21 +228,12 @@ export function EventList({
                           ? "Reached"
                           : formatCompactRemaining(breakdown)}
                       </div>
-                      <div className="text-[10px] font-mono text-[var(--fg-subtle)] mt-0.5">
-                        {breakdown.isPast ? "since target" : `${breakdown.progress.toFixed(0)}%`}
-                      </div>
+                      {breakdown.isPast && (
+                        <div className="text-[10px] font-mono text-[var(--fg-subtle)] mt-0.5">
+                          since target
+                        </div>
+                      )}
                     </div>
-                  </div>
-
-                  {/* Mini progress bar */}
-                  <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-[var(--ring-track)]">
-                    <div
-                      className="h-full rounded-full transition-[width] duration-300"
-                      style={{
-                        width: `${Math.max(2, breakdown.progress)}%`,
-                        background: theme.gradient,
-                      }}
-                    />
                   </div>
                 </div>
 
@@ -255,15 +263,6 @@ export function EventList({
                     className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-subtle)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
                   >
                     <IconShare width={13} height={13} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onExportIcs(ev)}
-                    title="Download calendar file (.ics)"
-                    aria-label="Download .ics"
-                    className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--fg-subtle)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
-                  >
-                    <IconCalendar width={13} height={13} />
                   </button>
                   <button
                     type="button"

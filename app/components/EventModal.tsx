@@ -2,7 +2,12 @@
 
 import { useState } from "react";
 import { CATEGORIES, THEME_LIST, TIMEZONE_OPTIONS } from "../lib/themes";
-import { fromLocalDateTimeInput, toLocalDateTimeInput } from "../lib/time";
+import {
+  DEFAULT_WORK_DAYS,
+  DEFAULT_WORK_HOURS_PER_DAY,
+  fromLocalDateTimeInput,
+  toLocalDateTimeInput,
+} from "../lib/time";
 import type {
   CategoryId,
   CountdownEvent,
@@ -32,6 +37,16 @@ const QUICK_OFFSETS = [
   { label: "+1 day", ms: 24 * 60 * 60 * 1000 },
   { label: "+1 week", ms: 7 * 24 * 60 * 60 * 1000 },
   { label: "+30 days", ms: 30 * 24 * 60 * 60 * 1000 },
+];
+
+const WEEKDAY_BUTTONS = [
+  { value: 0, label: "Sun" },
+  { value: 1, label: "Mon" },
+  { value: 2, label: "Tue" },
+  { value: 3, label: "Wed" },
+  { value: 4, label: "Thu" },
+  { value: 5, label: "Fri" },
+  { value: 6, label: "Sat" },
 ];
 
 function computeDefaultTargetInput(): string {
@@ -78,7 +93,25 @@ function EventModalForm({
   );
   const [pinned, setPinned] = useState(Boolean(initialEvent?.pinned));
   const [timezone, setTimezone] = useState(initialEvent?.timezone ?? "");
+  const [workDays, setWorkDays] = useState<number[]>(() =>
+    initialEvent?.workDays && initialEvent.workDays.length > 0
+      ? [...initialEvent.workDays]
+      : [...DEFAULT_WORK_DAYS]
+  );
+  const [workHoursPerDay, setWorkHoursPerDay] = useState<number>(
+    initialEvent?.workHoursPerDay ?? DEFAULT_WORK_HOURS_PER_DAY
+  );
   const [error, setError] = useState("");
+
+  const toggleWorkDay = (day: number) => {
+    setWorkDays((prev) => {
+      if (prev.includes(day)) {
+        if (prev.length === 1) return prev; // Keep at least 1 day selected
+        return prev.filter((d) => d !== day);
+      }
+      return [...prev, day].sort((a, b) => a - b);
+    });
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -108,6 +141,8 @@ function EventModalForm({
       countUpAfterComplete: countUp,
       pinned,
       timezone: timezone || undefined,
+      workDays,
+      workHoursPerDay: Math.min(24, Math.max(0.5, Number(workHoursPerDay) || DEFAULT_WORK_HOURS_PER_DAY)),
       celebratedTargetIso:
         initialEvent?.targetIso === targetIso
           ? initialEvent.celebratedTargetIso
@@ -309,6 +344,52 @@ function EventModalForm({
                   </option>
                 ))}
               </select>
+            </div>
+          </div>
+
+          {/* Work Schedule */}
+          <div className="rounded-2xl border border-[var(--card-border)] bg-[var(--surface)] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-medium uppercase tracking-wider text-[var(--fg-muted)]">
+                Working Days
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-[var(--fg-subtle)]">
+                  Hours / day
+                </span>
+                <input
+                  type="number"
+                  min={0.5}
+                  max={24}
+                  step={0.5}
+                  value={workHoursPerDay}
+                  onChange={(e) =>
+                    setWorkHoursPerDay(
+                      Math.min(24, Math.max(0.5, Number(e.target.value) || 0.5))
+                    )
+                  }
+                  className="w-16 rounded-lg border border-[var(--card-border)] bg-[var(--input-bg)] px-2 py-1 text-center font-mono text-xs text-[var(--fg)] outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {WEEKDAY_BUTTONS.map((day) => {
+                const selected = workDays.includes(day.value);
+                return (
+                  <button
+                    key={day.value}
+                    type="button"
+                    onClick={() => toggleWorkDay(day.value)}
+                    className={`rounded-full border px-3 py-1 text-xs font-medium transition cursor-pointer ${
+                      selected
+                        ? "border-[var(--fg)] bg-[var(--fg)] text-[var(--bg)]"
+                        : "border-[var(--card-border)] bg-[var(--surface-elevated)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                    }`}
+                  >
+                    {day.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

@@ -14,11 +14,36 @@ export function padDays(value: number): string {
   return n < 100 ? String(n).padStart(2, "0") : String(n);
 }
 
-/** Count weekdays (Mon–Fri) between two timestamps */
-export function computeWorkdays(startMs: number, endMs: number): number {
+export const DEFAULT_WORK_DAYS = [0, 1, 2, 3, 4]; // Sun–Thu (Fri–Sat weekend)
+export const DEFAULT_WORK_HOURS_PER_DAY = 8;
+
+const SHORT_DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** Human-friendly label for a selected set of working days */
+export function formatWorkDaysLabel(days: number[]): string {
+  const unique = Array.from(new Set(days)).sort((a, b) => a - b);
+  if (unique.length === 0) return "None";
+  if (unique.length === 7) return "Every day";
+  const key = unique.join(",");
+  if (key === "0,1,2,3,4") return "Sun–Thu";
+  if (key === "1,2,3,4,5") return "Mon–Fri";
+  if (key === "5,6") return "Fri–Sat";
+  if (key === "0,6") return "Sat–Sun";
+  return unique.map((d) => SHORT_DAY_NAMES[d] ?? "").filter(Boolean).join(", ");
+}
+
+/** Count working days between two timestamps using the provided weekday set (0=Sun..6=Sat) */
+export function computeWorkdays(
+  startMs: number,
+  endMs: number,
+  workDays: number[] = DEFAULT_WORK_DAYS
+): number {
   const from = Math.min(startMs, endMs);
   const to = Math.max(startMs, endMs);
-  if (to - from < MS_DAY) return (to - from) / MS_DAY;
+  if (to - from < MS_DAY) return 0;
+
+  const allowed = new Set(workDays);
+  if (allowed.size === 0) return 0;
 
   const start = new Date(from);
   const end = new Date(to);
@@ -28,8 +53,7 @@ export function computeWorkdays(startMs: number, endMs: number): number {
   let count = 0;
   const cursor = new Date(start);
   while (cursor < end) {
-    const day = cursor.getDay();
-    if (day !== 0 && day !== 6) count++;
+    if (allowed.has(cursor.getDay())) count++;
     cursor.setDate(cursor.getDate() + 1);
   }
   return count;
@@ -38,7 +62,9 @@ export function computeWorkdays(startMs: number, endMs: number): number {
 export function computeBreakdown(
   targetIso: string,
   createdAtIso: string,
-  nowMs: number
+  nowMs: number,
+  workDays: number[] = DEFAULT_WORK_DAYS,
+  workHoursPerDay: number = DEFAULT_WORK_HOURS_PER_DAY
 ): TimeBreakdown {
   const targetMs = new Date(targetIso).getTime();
   const createdMs = new Date(createdAtIso).getTime();
@@ -60,6 +86,14 @@ export function computeBreakdown(
     progress = Math.min(100, Math.max(0, ((nowMs - createdMs) / span) * 100));
   }
 
+  const normalizedDays =
+    Array.isArray(workDays) && workDays.length > 0 ? workDays : DEFAULT_WORK_DAYS;
+  const normalizedHours =
+    Number.isFinite(workHoursPerDay) && workHoursPerDay > 0
+      ? workHoursPerDay
+      : DEFAULT_WORK_HOURS_PER_DAY;
+  const workdays = Math.round(computeWorkdays(nowMs, targetMs, normalizedDays));
+
   return {
     isPast,
     totalMs,
@@ -73,7 +107,10 @@ export function computeBreakdown(
     totalHours: Math.floor(absMs / MS_HOUR),
     totalMinutes: Math.floor(absMs / MS_MINUTE),
     totalSeconds: Math.floor(absMs / MS_SECOND),
-    workdays: Math.round(computeWorkdays(nowMs, targetMs)),
+    workdays,
+    workHours: Math.round(workdays * normalizedHours),
+    workHoursPerDay: normalizedHours,
+    workDays: normalizedDays,
   };
 }
 
@@ -291,70 +328,159 @@ export function parseSharedEvent(param: string): CountdownEvent | null {
   }
 }
 
-/** Curated demo events anchored relative to the user's current time */
+/** Format live wall-clock time for the precision status bar */
+export function formatClockTime(nowMs: number, timezone?: string): string {
+  const d = new Date(nowMs);
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+      timeZone: timezone || undefined,
+    }).format(d);
+  } catch {
+    return d.toLocaleTimeString();
+  }
+}
+
+export interface MilestoneInfo {
+  label: string;
+  detail: string;
+  percent: number;
+}
+
+/** Compute the most meaningful upcoming or achieved milestone */
+export function getMilestoneInfo(breakdown: TimeBreakdown): MilestoneInfo {
+  if (breakdown.isPast) {
+    return {
+      label: "Target Arrived",
+      detail: "Counting elapsed time since target",
+      percent: 100,
+    };
+  }
+  if (breakdown.totalSeconds <= 60) {
+    return {
+      label: "Final Minute",
+      detail: "High-precision countdown active",
+      percent: breakdown.progress,
+    };
+  }
+  if (breakdown.totalHours < 24) {
+    return {
+      label: "Final 24 Hours",
+      detail: `${breakdown.totalHours}h ${pad2(breakdown.minutes)}m remaining`,
+      percent: breakdown.progress,
+    };
+  }
+  const checkpoints = [25, 50, 75, 90, 95];
+  const nextPct = checkpoints.find((c) => breakdown.progress < c);
+  if (nextPct !== undefined) {
+    const remainingToNext = (nextPct - breakdown.progress).toFixed(1);
+    return {
+      label: `Next: ${nextPct}% Mark`,
+      detail: `${remainingToNext}% away from milestone`,
+      percent: nextPct,
+    };
+  }
+  return {
+    label: "Final Stretch",
+    detail: `${(100 - breakdown.progress).toFixed(1)}% remaining`,
+    percent: 100,
+  };
+}
+
+/** Export all events as a clean JSON backup file */
+export function downloadBackupJson(events: CountdownEvent[]): void {
+  const content = JSON.stringify(
+    { version: 1, exportedAt: new Date().toISOString(), events },
+    null,
+    2
+  );
+  const blob = new Blob([content], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `epoch-countdowns-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+/** Validate and parse imported JSON backup */
+export function parseBackupJson(raw: string): CountdownEvent[] | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed &&
+        typeof parsed === "object" &&
+        "events" in parsed &&
+        Array.isArray((parsed as { events: unknown }).events)
+      ? (parsed as { events: unknown[] }).events
+      : null;
+    if (!list || list.length === 0) return null;
+
+    const valid: CountdownEvent[] = [];
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue;
+      const ev = item as Partial<CountdownEvent>;
+      if (!ev.title || !ev.targetIso) continue;
+      if (Number.isNaN(new Date(ev.targetIso).getTime())) continue;
+      valid.push({
+        id:
+          typeof ev.id === "string" && ev.id
+            ? ev.id
+            : `imp-${crypto.randomUUID().slice(0, 8)}`,
+        title: String(ev.title).slice(0, 60),
+        subtitle: ev.subtitle ? String(ev.subtitle).slice(0, 90) : undefined,
+        targetIso: ev.targetIso,
+        createdAtIso: ev.createdAtIso || new Date().toISOString(),
+        category: ev.category || "event",
+        theme: ev.theme || "aurora",
+        recurrence: ev.recurrence || "none",
+        countUpAfterComplete: Boolean(ev.countUpAfterComplete),
+        pinned: Boolean(ev.pinned),
+        timezone: ev.timezone || undefined,
+      });
+    }
+    return valid.length > 0 ? valid : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getTodayKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+/** Default seed event: SSC Exam on the next upcoming March 14th */
 export function createSeedEvents(nowMs: number = Date.now()): CountdownEvent[] {
   const now = new Date(nowMs);
-  const nextYear = new Date(now.getFullYear() + 1, 0, 1, 0, 0, 0, 0);
-  const yearStart = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
-
-  // Upcoming Saturday at 10:00 AM
-  const nextWeekend = new Date(now);
-  const daysUntilSat = (6 - now.getDay() + 7) % 7 || 7;
-  nextWeekend.setDate(now.getDate() + daysUntilSat);
-  nextWeekend.setHours(10, 0, 0, 0);
-
-  // 30-day sprint target
-  const sprintTarget = new Date(nowMs + 30 * MS_DAY);
-  const sprintStart = new Date(nowMs - 4 * MS_DAY);
-
-  // 90-minute focus session later today
-  const laterToday = new Date(nowMs + 4 * MS_HOUR + 22 * MS_MINUTE);
+  let targetYear = now.getFullYear();
+  let target = new Date(targetYear, 2, 14, 0, 0, 0, 0); // March is month 2 (0-indexed)
+  if (target.getTime() <= nowMs) {
+    targetYear += 1;
+    target = new Date(targetYear, 2, 14, 0, 0, 0, 0);
+  }
+  const start = new Date(targetYear - 1, 2, 14, 0, 0, 0, 0);
 
   return [
     {
-      id: "seed-new-year",
-      title: `New Year ${nextYear.getFullYear()}`,
-      subtitle: "Midnight celebration & fresh chapter",
-      targetIso: nextYear.toISOString(),
-      createdAtIso: yearStart.toISOString(),
+      id: "seed-ssc-exam",
+      title: "SSC Exam",
+      subtitle: "Stay focused, stay consistent",
+      targetIso: target.toISOString(),
+      createdAtIso: start.toISOString(),
       category: "milestone",
       theme: "aurora",
-      recurrence: "yearly",
+      recurrence: "none",
       countUpAfterComplete: true,
       pinned: true,
-    },
-    {
-      id: "seed-launch",
-      title: "Product v2.0 Launch",
-      subtitle: "Ship the redesigned experience to the world",
-      targetIso: sprintTarget.toISOString(),
-      createdAtIso: sprintStart.toISOString(),
-      category: "launch",
-      theme: "solar",
-      recurrence: "none",
-      countUpAfterComplete: true,
-    },
-    {
-      id: "seed-weekend",
-      title: "Weekend Escape",
-      subtitle: "Unplug, recharge, and explore",
-      targetIso: nextWeekend.toISOString(),
-      createdAtIso: new Date(nowMs - 2 * MS_DAY).toISOString(),
-      category: "travel",
-      theme: "violet",
-      recurrence: "weekly",
-      countUpAfterComplete: false,
-    },
-    {
-      id: "seed-today",
-      title: "Deep Work Checkpoint",
-      subtitle: "Wrap up today's main milestone",
-      targetIso: laterToday.toISOString(),
-      createdAtIso: new Date(nowMs - 45 * MS_MINUTE).toISOString(),
-      category: "focus",
-      theme: "emerald",
-      recurrence: "none",
-      countUpAfterComplete: false,
+      workDays: [...DEFAULT_WORK_DAYS],
+      workHoursPerDay: 8,
     },
   ];
 }

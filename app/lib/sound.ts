@@ -18,6 +18,54 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
+/** Subtle mechanical watch escapement tick */
+export function playTick(intense = false): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  const filter = ctx.createBiquadFilter();
+
+  osc.type = "triangle";
+  osc.frequency.setValueAtTime(intense ? 1480 : 1080, now);
+  osc.frequency.exponentialRampToValueAtTime(intense ? 520 : 380, now + 0.022);
+
+  filter.type = "bandpass";
+  filter.frequency.setValueAtTime(intense ? 1800 : 1200, now);
+  filter.Q.setValueAtTime(1.8, now);
+
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(intense ? 0.065 : 0.028, now + 0.003);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.028);
+
+  osc.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.04);
+}
+
+/** Gentle phase-transition tone for Pomodoro breaks/resumes */
+export function playPhaseTone(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(587.33, now);
+  osc.frequency.exponentialRampToValueAtTime(880, now + 0.25);
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(0.09, now + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.5);
+}
+
 export function playChime(style: ChimeStyle = "chime"): void {
   if (style === "none") return;
   const ctx = getAudioContext();

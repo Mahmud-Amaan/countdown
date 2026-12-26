@@ -11,7 +11,10 @@
   --surface-hover: rgba(255, 255, 255, 0.06);
   --card-border: rgba(255, 255, 255, 0.09);
   --input-bg: rgba(9, 10, 14, 0.85);
-  --flip-bg: linear-gradient(180deg, #1b1d25 0%, #121319 100%);
+  --flip-bg-top: linear-gradient(180deg, #1f222d 0%, #181a23 100%);
+  --flip-bg-bottom: linear-gradient(180deg, #15171f 0%, #111218 100%);
+  --flip-solid-top: #1a1d27;
+  --flip-solid-bottom: #13151c;
   --ring-track: rgba(255, 255, 255, 0.08);
   --accent: #2dd4bf;
   color-scheme: dark;
@@ -27,7 +30,10 @@
   --surface-hover: rgba(0, 0, 0, 0.045);
   --card-border: rgba(17, 18, 22, 0.1);
   --input-bg: #f4f4f5;
-  --flip-bg: linear-gradient(180deg, #ffffff 0%, #eceef2 100%);
+  --flip-bg-top: linear-gradient(180deg, #ffffff 0%, #f3f4f7 100%);
+  --flip-bg-bottom: linear-gradient(180deg, #eceef2 0%, #e4e7ed 100%);
+  --flip-solid-top: #f8f9fb;
+  --flip-solid-bottom: #e8ebf0;
   --ring-track: rgba(17, 18, 22, 0.09);
   --accent: #0d9488;
   color-scheme: light;
@@ -48,25 +54,119 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Tactile mechanical flip animation */
-@keyframes flip-tick {
+/* Subtle architectural dot grid texture */
+.bg-dot-grid {
+  background-image: radial-gradient(
+    rgba(255, 255, 255, 0.075) 1px,
+    transparent 1px
+  );
+  background-size: 26px 26px;
+}
+
+:root[data-theme="light"] .bg-dot-grid {
+  background-image: radial-gradient(
+    rgba(17, 18, 22, 0.07) 1px,
+    transparent 1px
+  );
+}
+
+/* Opaque split-flap card faces (prevents gradient/transparency bleed-through) */
+.flip-face-top {
+  background-color: var(--flip-solid-top);
+  background-image: var(--flip-bg-top);
+}
+
+.flip-face-bottom {
+  background-color: var(--flip-solid-bottom);
+  background-image: var(--flip-bg-bottom);
+}
+
+/* True 3D split-flap mechanical clock animations (GPU-composited, zero flicker) */
+@keyframes flap-top-fold {
   0% {
-    transform: rotateX(-55deg) scale(0.96);
-    opacity: 0.45;
+    transform: perspective(900px) rotateX(0deg);
+    filter: brightness(1);
+    opacity: 1;
   }
-  55% {
-    transform: rotateX(8deg) scale(1.01);
+  99% {
+    transform: perspective(900px) rotateX(-90deg);
+    filter: brightness(0.5);
     opacity: 1;
   }
   100% {
-    transform: rotateX(0deg) scale(1);
+    transform: perspective(900px) rotateX(-90deg);
+    filter: brightness(0.5);
+    opacity: 0;
+  }
+}
+
+@keyframes flap-bottom-unfold {
+  0% {
+    transform: perspective(900px) rotateX(90deg);
+    filter: brightness(0.55);
+    opacity: 0;
+  }
+  1% {
+    transform: perspective(900px) rotateX(90deg);
+    filter: brightness(0.55);
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(900px) rotateX(0deg);
+    filter: brightness(1);
     opacity: 1;
   }
 }
 
-.animate-flip-tick {
-  transform-origin: center center;
-  animation: flip-tick 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+.animate-flap-top {
+  transform-origin: center bottom;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform, opacity;
+  animation: flap-top-fold 0.24s cubic-bezier(0.55, 0.055, 0.675, 0.19) forwards;
+}
+
+.animate-flap-bottom {
+  transform-origin: center top;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  will-change: transform, opacity;
+  transform: perspective(900px) rotateX(90deg);
+  opacity: 0;
+  animation: flap-bottom-unfold 0.24s cubic-bezier(0.215, 0.61, 0.355, 1) 0.24s forwards;
+}
+
+/* Final-minute precision pulse */
+@keyframes precision-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+.animate-precision-pulse {
+  animation: precision-pulse 1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Subtle modal entrance */
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-panel-in {
+  animation: panel-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Toast entrance */
@@ -83,4 +183,14 @@ body {
 
 .animate-toast-in {
   animation: toast-in 0.22s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-flap-top,
+  .animate-flap-bottom,
+  .animate-precision-pulse,
+  .animate-panel-in,
+  .animate-toast-in {
+    animation: none !important;
+  }
 }
