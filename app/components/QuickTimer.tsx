@@ -1,12 +1,20 @@
 "use client";
 
 import { useState } from "react";
-import { THEME_LIST, THEMES } from "../lib/themes";
+import { THEMES } from "../lib/themes";
 import { formatTimerMs } from "../lib/time";
-import type { PomodoroPhase, QuickTimerState, ThemeId } from "../lib/types";
+import type {
+  PomodoroPhase,
+  QuickTimerState,
+  ReflectionRating,
+  SoundscapeId,
+} from "../lib/types";
 import {
+  IconBook,
+  IconChevronRight,
   IconFlag,
   IconFlame,
+  IconLifeBuoy,
   IconPause,
   IconPlay,
   IconPlus,
@@ -23,8 +31,16 @@ interface QuickTimerProps {
   onSetCustom: (hours: number, minutes: number, seconds: number, label: string) => void;
   onTogglePomodoro: () => void;
   onSelectPhase: (phase: PomodoroPhase) => void;
-  onThemeChange: (theme: ThemeId) => void;
-  onRecordLap: () => void;
+  onRecordLap: (name?: string) => void;
+  onRenameLap: (id: string, name: string) => void;
+  onUpdateObjective: (objective: string) => void;
+  onNextSequencePhase: () => void;
+  onOpenModels: () => void;
+  onOpenSos: () => void;
+  soundscape: SoundscapeId;
+  onChangeSoundscape: (id: SoundscapeId) => void;
+  onCycleDailyGoal: () => void;
+  onSaveReflection: (rating: ReflectionRating, note: string) => void;
 }
 
 const PRESETS = [
@@ -52,14 +68,28 @@ export function QuickTimer({
   onSetCustom,
   onTogglePomodoro,
   onSelectPhase,
-  onThemeChange,
   onRecordLap,
+  onRenameLap,
+  onUpdateObjective,
+  onNextSequencePhase,
+  onOpenModels,
+  onOpenSos,
+  soundscape,
+  onChangeSoundscape,
+  onCycleDailyGoal,
+  onSaveReflection,
 }: QuickTimerProps) {
   const [showCustom, setShowCustom] = useState(false);
   const [customH, setCustomH] = useState(0);
   const [customM, setCustomM] = useState(10);
   const [customS, setCustomS] = useState(0);
   const [customLabel, setCustomLabel] = useState("Custom Timer");
+  const [lapName, setLapName] = useState("");
+  const [editingLapId, setEditingLapId] = useState<string | null>(null);
+  const [editingLapText, setEditingLapText] = useState("");
+  const [reflectionRating, setReflectionRating] = useState<ReflectionRating>("focused");
+  const [reflectionNote, setReflectionNote] = useState("");
+  const [reflectionSaved, setReflectionSaved] = useState(false);
 
   const theme = THEMES[timer.theme];
   const progress =
@@ -75,6 +105,9 @@ export function QuickTimer({
 
   const sessions = timer.completedSessions ?? 0;
   const focusMinutes = timer.totalFocusMinutes ?? 0;
+  const dailyGoalMinutes = timer.dailyGoalMinutes ?? 480;
+  const dailyPct = Math.min(100, Math.round((focusMinutes / dailyGoalMinutes) * 100));
+  const streakDays = timer.streakDays ?? 0;
   const pomodoroRound = timer.pomodoroRound ?? 1;
   const laps = timer.laps ?? [];
   const isFinalTen = timer.status === "running" && remainingMs > 0 && remainingMs <= 10_000;
@@ -89,37 +122,97 @@ export function QuickTimer({
 
   return (
     <div className="flex flex-col items-center py-4 sm:py-8">
-      {/* Top strip: Pomodoro toggle & daily stats */}
+      {/* Top strip: Pomodoro toggle (or Sequence badge) & daily stats */}
       <div className="flex flex-wrap items-center justify-center gap-2.5 mb-6">
+        {timer.phases && timer.phases.length > 0 ? (
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent)]/40 bg-[var(--surface-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent)]">
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ background: theme.accent }}
+            />
+            Phase {(timer.activePhaseIndex ?? 0) + 1} of {timer.phases.length}
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onTogglePomodoro}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+              timer.pomodoroEnabled
+                ? "border-[var(--accent)] bg-[var(--surface-elevated)] text-[var(--accent)]"
+                : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+            }`}
+          >
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{
+                background: timer.pomodoroEnabled ? theme.accent : "var(--fg-subtle)",
+              }}
+            />
+            Auto Pomodoro {timer.pomodoroEnabled ? "On" : "Off"}
+          </button>
+        )}
+
         <button
           type="button"
-          onClick={onTogglePomodoro}
-          className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${
-            timer.pomodoroEnabled
-              ? "border-[var(--accent)] bg-[var(--surface-elevated)] text-[var(--accent)]"
-              : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
-          }`}
+          onClick={onCycleDailyGoal}
+          title="Daily study target (click to change: 2h / 4h / 6h / 8h / 10h)"
+          className="inline-flex items-center gap-2 rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-3.5 py-1.5 text-xs text-[var(--fg-muted)] hover:border-[var(--accent)] transition cursor-pointer"
         >
-          <span
-            className="h-2 w-2 rounded-full"
-            style={{
-              background: timer.pomodoroEnabled ? theme.accent : "var(--fg-subtle)",
-            }}
-          />
-          Auto Pomodoro {timer.pomodoroEnabled ? "On" : "Off"}
-        </button>
-
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-3.5 py-1.5 text-xs text-[var(--fg-muted)]">
-          <IconFlame width={13} height={13} style={{ color: theme.accent }} />
-          <span className="font-mono font-medium text-[var(--fg)]">{sessions}</span>
-          <span>today</span>
-          {focusMinutes > 0 && (
+          {/* Mini SVG Daily Target Ring */}
+          <svg width="16" height="16" viewBox="0 0 20 20" className="-rotate-90 shrink-0">
+            <circle
+              cx="10"
+              cy="10"
+              r="7.5"
+              fill="none"
+              stroke="var(--ring-track)"
+              strokeWidth="2.5"
+            />
+            <circle
+              cx="10"
+              cy="10"
+              r="7.5"
+              fill="none"
+              stroke={theme.accent}
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeDasharray={47.12}
+              strokeDashoffset={47.12 * (1 - dailyPct / 100)}
+            />
+          </svg>
+          <span className="font-mono font-medium text-[var(--fg)]">
+            {focusMinutes}m
+          </span>
+          <span className="opacity-50">/</span>
+          <span className="font-mono">{Math.round(dailyGoalMinutes / 60)}h</span>
+          {streakDays > 0 && (
             <>
               <span className="opacity-40">·</span>
-              <span className="font-mono">{focusMinutes}m</span>
+              <IconFlame width={12} height={12} style={{ color: theme.accent }} />
+              <span className="font-mono text-[var(--fg)]">{streakDays}d</span>
             </>
           )}
-        </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenModels}
+          title="Study Models, Distraction Register & Motivations"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-[var(--accent)] transition cursor-pointer"
+        >
+          <IconBook width={13} height={13} />
+          <span>Study</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSos}
+          title="Psychological SOS — Feeling distracted?"
+          className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/35 bg-rose-500/10 px-3.5 py-1.5 text-xs font-medium text-rose-400 hover:bg-rose-500/20 transition cursor-pointer"
+        >
+          <IconLifeBuoy width={13} height={13} />
+          <span>SOS</span>
+        </button>
       </div>
 
       {/* Phase selector when Pomodoro mode is enabled */}
@@ -169,9 +262,60 @@ export function QuickTimer({
         </div>
       )}
 
-      <div className="text-xs font-medium uppercase tracking-[0.25em] text-[var(--fg-muted)] mb-5">
+      <div className="text-xs font-medium uppercase tracking-[0.25em] text-[var(--fg-muted)] mb-2">
         {timer.label}
       </div>
+
+      {/* Clear Objective (Anticipation Mechanism) */}
+      <input
+        type="text"
+        value={timer.objective ?? ""}
+        onChange={(e) => onUpdateObjective(e.target.value)}
+        placeholder="Set a clear session objective..."
+        maxLength={80}
+        className="mb-4 w-full max-w-sm rounded-full border border-[var(--card-border)] bg-[var(--surface)]/70 px-4 py-1.5 text-center text-xs text-[var(--fg)] placeholder:text-[var(--fg-subtle)] outline-none focus:border-[var(--accent)] transition"
+      />
+
+      {/* Multi-Phase Sequence Stepper */}
+      {timer.phases && timer.phases.length > 0 && (
+        <div className="mb-5 flex flex-wrap items-center justify-center gap-1.5 max-w-xl">
+          {timer.phases.map((p, idx) => {
+            const activeIdx = timer.activePhaseIndex ?? 0;
+            const isCurrent = idx === activeIdx;
+            const isDone = idx < activeIdx;
+            return (
+              <div
+                key={p.id}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                  isCurrent
+                    ? "border-[var(--accent)] bg-[var(--surface-elevated)] text-[var(--fg)]"
+                    : isDone
+                    ? "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-subtle)] line-through opacity-60"
+                    : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)]"
+                }`}
+              >
+                <span className="font-mono text-[10px] opacity-70">
+                  {idx + 1}.
+                </span>
+                <span>{p.label}</span>
+                <span className="font-mono text-[10px] opacity-75">
+                  {p.minutes}m
+                </span>
+              </div>
+            );
+          })}
+          {(timer.activePhaseIndex ?? 0) < timer.phases.length - 1 && (
+            <button
+              type="button"
+              onClick={onNextSequencePhase}
+              title="Skip to next phase"
+              className="inline-flex items-center gap-0.5 rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-[var(--accent)] transition cursor-pointer"
+            >
+              Next <IconChevronRight width={12} height={12} />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Circular progress dial */}
       <div className="relative flex h-[248px] w-[248px] sm:h-[300px] sm:w-[300px] items-center justify-center">
@@ -281,46 +425,187 @@ export function QuickTimer({
           <IconPlus width={13} height={13} />
           1m
         </button>
+      </div>
 
-        {timer.status === "running" && (
+      {/* Named Checkpoint bar (when running) */}
+      {timer.status === "running" && (
+        <div className="mt-4 flex items-center justify-center gap-2 w-full max-w-xs">
+          <input
+            type="text"
+            value={lapName}
+            onChange={(e) => setLapName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                onRecordLap(lapName.trim() || undefined);
+                setLapName("");
+              }
+            }}
+            placeholder="Name this checkpoint..."
+            maxLength={32}
+            className="flex-1 rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-3.5 py-2 text-xs text-[var(--fg)] placeholder:text-[var(--fg-subtle)] outline-none focus:border-[var(--accent)]"
+          />
           <button
             type="button"
-            onClick={onRecordLap}
-            className="flex h-12 w-12 items-center justify-center rounded-full border border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--accent)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
-            title="Mark lap checkpoint"
-            aria-label="Mark lap checkpoint"
+            onClick={() => {
+              onRecordLap(lapName.trim() || undefined);
+              setLapName("");
+            }}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-3.5 text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--accent)] hover:border-[var(--accent)] transition cursor-pointer shrink-0"
+            title="Mark named checkpoint"
+            aria-label="Mark named checkpoint"
           >
-            <IconFlag width={16} height={16} />
+            <IconFlag width={13} height={13} />
+            Checkpoint
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Lap checkpoints */}
       {laps.length > 0 && (
-        <div className="mt-6 w-full max-w-sm rounded-2xl border border-[var(--card-border)] bg-[var(--surface)]/70 p-3">
+        <div className="mt-6 w-full max-w-md rounded-2xl border border-[var(--card-border)] bg-[var(--surface)]/70 p-3">
           <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--fg-subtle)] mb-2 px-1">
-            Checkpoints ({laps.length})
+            Checkpoints ({laps.length}) · click name to edit
           </div>
-          <div className="max-h-28 overflow-y-auto space-y-1">
-            {laps.map((lap, idx) => (
-              <div
-                key={lap.id}
-                className="flex items-center justify-between rounded-lg px-2 py-1 text-xs font-mono"
-              >
-                <span className="text-[var(--fg-subtle)]">
-                  #{laps.length - idx}
-                </span>
-                <span className="text-[var(--fg)]">
-                  +{formatTimerMs(lap.elapsedMs)}
-                </span>
-                <span className="text-[var(--fg-muted)]">
-                  {formatTimerMs(lap.remainingMs)} left
-                </span>
-              </div>
-            ))}
+          <div className="max-h-32 overflow-y-auto space-y-1">
+            {laps.map((lap, idx) => {
+              const defaultLabel = `#${laps.length - idx}`;
+              const isEditing = editingLapId === lap.id;
+              return (
+                <div
+                  key={lap.id}
+                  className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs font-mono"
+                >
+                  {isEditing ? (
+                    <input
+                      type="text"
+                      value={editingLapText}
+                      autoFocus
+                      maxLength={32}
+                      onChange={(e) => setEditingLapText(e.target.value)}
+                      onBlur={() => {
+                        onRenameLap(lap.id, editingLapText.trim());
+                        setEditingLapId(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          onRenameLap(lap.id, editingLapText.trim());
+                          setEditingLapId(null);
+                        } else if (e.key === "Escape") {
+                          setEditingLapId(null);
+                        }
+                      }}
+                      className="w-36 rounded border border-[var(--accent)] bg-[var(--input-bg)] px-2 py-0.5 text-xs text-[var(--fg)] outline-none"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingLapId(lap.id);
+                        setEditingLapText(lap.name || "");
+                      }}
+                      className="truncate max-w-[140px] text-left text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+                      title="Click to rename checkpoint"
+                    >
+                      {lap.name ? lap.name : defaultLabel}
+                    </button>
+                  )}
+                  <span className="text-[var(--fg)]">
+                    +{formatTimerMs(lap.elapsedMs)}
+                  </span>
+                  <span className="text-[var(--fg-muted)]">
+                    {formatTimerMs(lap.remainingMs)} left
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
+
+      {/* End-of-Session Reflection (when completed) */}
+      {timer.status === "completed" && !reflectionSaved && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSaveReflection(reflectionRating, reflectionNote.trim());
+            setReflectionNote("");
+            setReflectionSaved(true);
+          }}
+          className="mt-6 w-full max-w-md rounded-2xl border border-[var(--accent)]/40 bg-[var(--surface-elevated)] p-4 space-y-3 animate-panel-in"
+        >
+          <div className="text-xs font-semibold text-[var(--fg)]">
+            Session Complete — Quick Reflection
+          </div>
+          <div className="flex gap-1.5">
+            {(
+              [
+                { id: "flow", label: "Flow" },
+                { id: "focused", label: "Focused" },
+                { id: "distracted", label: "Distracted" },
+              ] as const
+            ).map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setReflectionRating(r.id)}
+                className={`flex-1 rounded-full border py-1.5 text-xs font-medium transition cursor-pointer ${
+                  reflectionRating === r.id
+                    ? "border-[var(--fg)] bg-[var(--fg)] text-[var(--bg)]"
+                    : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)]"
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={reflectionNote}
+              onChange={(e) => setReflectionNote(e.target.value)}
+              placeholder="What did you finish? (optional)"
+              maxLength={80}
+              className="flex-1 rounded-xl border border-[var(--card-border)] bg-[var(--input-bg)] px-3 py-1.5 text-xs text-[var(--fg)] outline-none focus:border-[var(--accent)]"
+            />
+            <button
+              type="submit"
+              className="rounded-xl px-4 py-1.5 text-xs font-semibold text-zinc-950 cursor-pointer"
+              style={{ background: theme.gradient }}
+            >
+              Save
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Ambient Focus Soundscapes */}
+      <div className="mt-6 flex flex-wrap items-center justify-center gap-1.5">
+        <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--fg-subtle)] mr-1">
+          Soundscape:
+        </span>
+        {(
+          [
+            { id: "none", label: "Off" },
+            { id: "brown", label: "Brown Noise" },
+            { id: "rain", label: "Soft Rain" },
+            { id: "binaural", label: "Alpha Focus" },
+          ] as const
+        ).map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            onClick={() => onChangeSoundscape(s.id)}
+            className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+              soundscape === s.id
+                ? "border-[var(--accent)] bg-[var(--surface-elevated)] text-[var(--accent)]"
+                : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+            }`}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
 
       {/* Presets */}
       <div className="mt-7 flex flex-wrap items-center justify-center gap-2 max-w-lg">
@@ -350,28 +635,13 @@ export function QuickTimer({
         >
           Custom
         </button>
-      </div>
-
-      {/* Accent swatch picker */}
-      <div className="mt-5 flex items-center gap-2">
-        {THEME_LIST.map((t) => {
-          const active = t.id === timer.theme;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => onThemeChange(t.id)}
-              title={t.name}
-              aria-label={`Set timer theme to ${t.name}`}
-              className={`h-5 w-5 rounded-full transition cursor-pointer ${
-                active
-                  ? "ring-2 ring-[var(--fg)] ring-offset-2 ring-offset-[var(--bg)] scale-110"
-                  : "opacity-65 hover:opacity-100"
-              }`}
-              style={{ background: t.swatch }}
-            />
-          );
-        })}
+        <button
+          type="button"
+          onClick={onOpenModels}
+          className="rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent)] hover:border-[var(--accent)] transition cursor-pointer"
+        >
+          Models &amp; Builder
+        </button>
       </div>
 
       {showCustom && (

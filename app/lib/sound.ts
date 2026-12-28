@@ -1,4 +1,4 @@
-import type { ChimeStyle } from "./types";
+import type { ChimeStyle, SoundscapeId } from "./types";
 
 let audioCtx: AudioContext | null = null;
 
@@ -114,4 +114,91 @@ export function playChime(style: ChimeStyle = "chime"): void {
     playTone(880, 0.65, 0.18, 0.09, "triangle");
     playTone(1174.66, 0.83, 0.45, 0.11, "triangle");
   }
+}
+
+// --- Ambient Focus Soundscape Synthesizer (Web Audio API) ---
+let activeSoundscapeStop: (() => void) | null = null;
+
+export function stopSoundscape(): void {
+  if (activeSoundscapeStop) {
+    activeSoundscapeStop();
+    activeSoundscapeStop = null;
+  }
+}
+
+export function startSoundscape(id: SoundscapeId): void {
+  stopSoundscape();
+  if (id === "none") return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  const masterGain = ctx.createGain();
+  masterGain.gain.setValueAtTime(0.001, ctx.currentTime);
+  masterGain.gain.linearRampToValueAtTime(0.16, ctx.currentTime + 0.6);
+  masterGain.connect(ctx.destination);
+
+  if (id === "binaural") {
+    // Gentle 200Hz / 210Hz alpha focus hum
+    const oscL = ctx.createOscillator();
+    const oscR = ctx.createOscillator();
+    const gain = ctx.createGain();
+    oscL.type = "sine";
+    oscR.type = "sine";
+    oscL.frequency.value = 200;
+    oscR.frequency.value = 210;
+    gain.gain.value = 0.22;
+    oscL.connect(gain);
+    oscR.connect(gain);
+    gain.connect(masterGain);
+    oscL.start();
+    oscR.start();
+    activeSoundscapeStop = () => {
+      try {
+        oscL.stop();
+        oscR.stop();
+        masterGain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
+    return;
+  }
+
+  // Noise buffer (2 seconds seamless loop)
+  const bufferSize = ctx.sampleRate * 2;
+  const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  let lastOut = 0;
+  for (let i = 0; i < bufferSize; i++) {
+    const white = Math.random() * 2 - 1;
+    if (id === "brown") {
+      lastOut = (lastOut + 0.02 * white) / 1.02;
+      data[i] = lastOut * 3.5;
+    } else {
+      // Soft rain (pinkish filtered noise)
+      lastOut = (lastOut + 0.08 * white) / 1.08;
+      data[i] = lastOut * 2.2;
+    }
+  }
+
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.loop = true;
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.value = id === "brown" ? 360 : 1250;
+
+  source.connect(filter);
+  filter.connect(masterGain);
+  source.start();
+
+  activeSoundscapeStop = () => {
+    try {
+      source.stop();
+      masterGain.disconnect();
+    } catch {
+      // ignore
+    }
+  };
 }

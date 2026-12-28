@@ -57,25 +57,76 @@ export interface CountdownEvent {
 
 export interface TimerLap {
   id: string;
+  name?: string;
   remainingMs: number;
   elapsedMs: number;
   timestamp: number;
 }
 
+export type DistractionTrigger = "phone" | "thoughts" | "environment" | "fatigue" | "social" | "other";
+
+export interface DistractionEntry {
+  id: string;
+  note: string;
+  trigger: DistractionTrigger;
+  timestamp: number;
+}
+
+export interface TimerPhase {
+  id: string;
+  label: string;
+  minutes: number;
+  kind: "setup" | "focus" | "break" | "eval";
+}
+
+export interface StudyModel {
+  id: string;
+  name: string;
+  tagline: string;
+  focusMinutes: number;
+  breakMinutes: number;
+  description: string;
+  bestFor: string;
+  steps: string[];
+  /** Optional multi-phase sequence (e.g. 1-Hour Session Architecture) */
+  phases?: TimerPhase[];
+  isCustom?: boolean;
+}
+
+export type SoundscapeId = "none" | "brown" | "rain" | "binaural";
+
+export type ReflectionRating = "flow" | "focused" | "distracted";
+
+export interface SessionReflection {
+  id: string;
+  label: string;
+  minutes: number;
+  rating: ReflectionRating;
+  note?: string;
+  timestamp: number;
+}
+
 export interface QuickTimerState {
   label: string;
+  objective?: string;
   durationMs: number;
   remainingMs: number;
   /** Wall-clock ms when timer will finish while running */
   endTimeMs: number | null;
   status: "idle" | "running" | "paused" | "completed";
   theme: ThemeId;
+  /** Multi-phase sequence support */
+  phases?: TimerPhase[];
+  activePhaseIndex?: number;
   /** Multi-phase Pomodoro auto-cycle support */
   pomodoroEnabled?: boolean;
   pomodoroPhase?: PomodoroPhase;
   pomodoroRound?: number;
   completedSessions?: number;
   totalFocusMinutes?: number;
+  dailyGoalMinutes?: number;
+  streakDays?: number;
+  lastStreakDate?: string;
   /** Last date (YYYY-MM-DD) for daily stats rollover */
   statsDate?: string;
   laps?: TimerLap[];

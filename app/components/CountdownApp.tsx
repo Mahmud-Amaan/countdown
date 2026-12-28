@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { playChime, playPhaseTone, playTick } from "../lib/sound";
+import { createPortal } from "react-dom";
+import { playChime, playPhaseTone, playTick, startSoundscape, stopSoundscape } from "../lib/sound";
 import { CATEGORY_LABELS, THEMES } from "../lib/themes";
 import {
   advanceRecurrence,
@@ -19,8 +20,14 @@ import type {
   ChimeStyle,
   CountdownEvent,
   DisplayStyle,
+  DistractionEntry,
+  DistractionTrigger,
   PomodoroPhase,
   QuickTimerState,
+  ReflectionRating,
+  SessionReflection,
+  SoundscapeId,
+  StudyModel,
   ThemeId,
   UnitMode,
 } from "../lib/types";
@@ -29,27 +36,26 @@ import { Confetti } from "./Confetti";
 import { EventList } from "./EventList";
 import { EventModal } from "./EventModal";
 import {
-  IconActivity,
   IconBell,
   IconCheck,
   IconChevronLeft,
   IconChevronRight,
   IconClock,
   IconEdit,
-  IconKeyboard,
   IconMaximize,
   IconMinimize,
-  IconMoon,
+  IconPip,
   IconPlus,
   IconRepeat,
+  IconSettings,
   IconShare,
-  IconSun,
   IconTimer,
-  IconVolume,
-  IconVolumeOff,
-  IconX,
 } from "./Icons";
+import { MiniPlayer } from "./MiniPlayer";
 import { QuickTimer } from "./QuickTimer";
+import { SettingsModal } from "./SettingsModal";
+import { SosModal } from "./SosModal";
+import { StudyToolkitModal } from "./StudyToolkitModal";
 
 const STORAGE_KEYS = {
   events: "epoch.events.v1",
@@ -59,6 +65,10 @@ const STORAGE_KEYS = {
   chime: "epoch.chime.v1",
   tick: "epoch.tick.v1",
   timer: "epoch.quickTimer.v1",
+  distractions: "epoch.distractions.v1",
+  motivations: "epoch.motivations.v1",
+  customModels: "epoch.customModels.v1",
+  reflections: "epoch.reflections.v1",
 };
 
 const DISPLAY_STYLES: { id: DisplayStyle; label: string; key: string }[] = [
@@ -116,11 +126,22 @@ export function CountdownApp() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<CountdownEvent | null>(null);
-  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sosOpen, setSosOpen] = useState(false);
+  const [toolkitOpen, setToolkitOpen] = useState(false);
+  const [toolkitTab, setToolkitTab] = useState<"models" | "distractions" | "motivations">("models");
+  const [customModels, setCustomModels] = useState<StudyModel[]>([]);
+  const [distractions, setDistractions] = useState<DistractionEntry[]>([]);
+  const [customMotivations, setCustomMotivations] = useState<string[]>([]);
+  const [soundscape, setSoundscape] = useState<SoundscapeId>("none");
+  const [reflections, setReflections] = useState<SessionReflection[]>([]);
   const [confettiTrigger, setConfettiTrigger] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  const [miniPlayerOpen, setMiniPlayerOpen] = useState(false);
+  const [pipContainer, setPipContainer] = useState<HTMLElement | null>(null);
   const toastTimeoutRef = useRef<number | null>(null);
   const lastTickSecondRef = useRef<number>(-1);
+  const pipWindowRef = useRef<Window | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -241,6 +262,46 @@ export function CountdownApp() {
         setTimer({ ...DEFAULT_TIMER, statsDate: todayKey });
       }
 
+      try {
+        const rawDist = localStorage.getItem(STORAGE_KEYS.distractions);
+        if (rawDist) {
+          const parsedDist = JSON.parse(rawDist);
+          if (Array.isArray(parsedDist)) setDistractions(parsedDist);
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
+        const rawMot = localStorage.getItem(STORAGE_KEYS.motivations);
+        if (rawMot) {
+          const parsedMot = JSON.parse(rawMot);
+          if (Array.isArray(parsedMot)) setCustomMotivations(parsedMot);
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
+        const rawCustomModels = localStorage.getItem(STORAGE_KEYS.customModels);
+        if (rawCustomModels) {
+          const parsedModels = JSON.parse(rawCustomModels);
+          if (Array.isArray(parsedModels)) setCustomModels(parsedModels);
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
+        const rawRefl = localStorage.getItem(STORAGE_KEYS.reflections);
+        if (rawRefl) {
+          const parsedRefl = JSON.parse(rawRefl);
+          if (Array.isArray(parsedRefl)) setReflections(parsedRefl);
+        }
+      } catch {
+        // ignore
+      }
+
       setMounted(true);
     });
     return () => window.cancelAnimationFrame(rafId);
@@ -283,6 +344,30 @@ export function CountdownApp() {
     if (!mounted) return;
     localStorage.setItem(STORAGE_KEYS.timer, JSON.stringify(timer));
   }, [timer, mounted]);
+
+  useEffect(() => {
+    if (!mounted) return;
+    localStorage.setItem(STORAGE_KEYS.distractions, JSON.stringify(distractions));
+  }, [distractions, mounted]);
+
+  useEffect(() => {
+    if (!mounted) return;
+    localStorage.setItem(STORAGE_KEYS.motivations, JSON.stringify(customMotivations));
+  }, [customMotivations, mounted]);
+
+  useEffect(() => {
+    if (!mounted) return;
+    localStorage.setItem(STORAGE_KEYS.customModels, JSON.stringify(customModels));
+  }, [customModels, mounted]);
+
+  useEffect(() => {
+    if (!mounted) return;
+    localStorage.setItem(STORAGE_KEYS.reflections, JSON.stringify(reflections));
+  }, [reflections, mounted]);
+
+  useEffect(() => {
+    return () => stopSoundscape();
+  }, []);
 
   // Keep refs of latest state for the interval ticker
   const eventsRef = useRef(events);
@@ -398,7 +483,46 @@ export function CountdownApp() {
           totalFocusMinutes += Math.max(1, Math.round(currentTimer.durationMs / 60_000));
         }
 
-        if (currentTimer.pomodoroEnabled) {
+        if (currentTimer.phases && currentTimer.phases.length > 0) {
+          const currentIdx = currentTimer.activePhaseIndex ?? 0;
+          const nextIdx = currentIdx + 1;
+          if (nextIdx < currentTimer.phases.length) {
+            const nextPhaseObj = currentTimer.phases[nextIdx];
+            const nextMs = nextPhaseObj.minutes * 60 * 1000;
+            const transitioned: QuickTimerState = {
+              ...currentTimer,
+              label: nextPhaseObj.label,
+              durationMs: nextMs,
+              remainingMs: nextMs,
+              endTimeMs: now + nextMs,
+              status: "running",
+              activePhaseIndex: nextIdx,
+              completedSessions,
+              totalFocusMinutes,
+              statsDate: todayKey,
+              laps: [],
+            };
+            timerRef.current = transitioned;
+            setTimer(transitioned);
+            playPhaseTone();
+            showToast(`Next phase: ${nextPhaseObj.label} (${nextPhaseObj.minutes}m)`);
+          } else {
+            const finished: QuickTimerState = {
+              ...currentTimer,
+              remainingMs: 0,
+              endTimeMs: null,
+              status: "completed",
+              completedSessions,
+              totalFocusMinutes,
+              statsDate: todayKey,
+            };
+            timerRef.current = finished;
+            setTimer(finished);
+            setConfettiTrigger((c) => c + 1);
+            playChime(chimeRef.current);
+            showToast("Session sequence complete! Evaluate & reward yourself.");
+          }
+        } else if (currentTimer.pomodoroEnabled) {
           const nextPhase: PomodoroPhase =
             currentPhase === "focus"
               ? completedSessions % 4 === 0
@@ -637,7 +761,7 @@ export function CountdownApp() {
     setTimer((prev) => ({ ...prev, theme }));
   }, []);
 
-  const handleRecordLap = useCallback(() => {
+  const handleRecordLap = useCallback((name?: string) => {
     setTimer((prev) => {
       if (prev.status !== "running" || prev.endTimeMs === null) return prev;
       const now = Date.now();
@@ -645,6 +769,7 @@ export function CountdownApp() {
       const elapsed = Math.max(0, prev.durationMs - rem);
       const nextLap = {
         id: `lap-${crypto.randomUUID().slice(0, 8)}`,
+        name: name || undefined,
         remainingMs: rem,
         elapsedMs: elapsed,
         timestamp: now,
@@ -652,6 +777,197 @@ export function CountdownApp() {
       return { ...prev, laps: [nextLap, ...(prev.laps ?? [])].slice(0, 20) };
     });
   }, []);
+
+  const handleRenameLap = useCallback((id: string, name: string) => {
+    setTimer((prev) => ({
+      ...prev,
+      laps: (prev.laps ?? []).map((lap) =>
+        lap.id === id ? { ...lap, name: name || undefined } : lap
+      ),
+    }));
+  }, []);
+
+  const handleStartMicroTimer = useCallback(
+    (minutes: number, label: string) => {
+      const ms = minutes * 60 * 1000;
+      setTimer((prev) => ({
+        ...prev,
+        label,
+        durationMs: ms,
+        remainingMs: ms,
+        endTimeMs: Date.now() + ms,
+        status: "running",
+        pomodoroEnabled: false,
+        laps: [],
+      }));
+      setMode("timer");
+      showToast(`Started ${label}`);
+    },
+    [showToast]
+  );
+
+  const handleStartModelTimer = useCallback(
+    (model: StudyModel) => {
+      if (model.phases && model.phases.length > 0) {
+        const first = model.phases[0];
+        const ms = first.minutes * 60 * 1000;
+        setTimer((prev) => ({
+          ...prev,
+          label: first.label,
+          durationMs: ms,
+          remainingMs: ms,
+          endTimeMs: Date.now() + ms,
+          status: "running",
+          pomodoroEnabled: false,
+          phases: model.phases,
+          activePhaseIndex: 0,
+          laps: [],
+        }));
+        setMode("timer");
+        showToast(`Started ${model.name} — Phase 1: ${first.label}`);
+        return;
+      }
+      const ms = model.focusMinutes * 60 * 1000;
+      setTimer((prev) => ({
+        ...prev,
+        label: `${model.name} (${model.focusMinutes}m)`,
+        durationMs: ms,
+        remainingMs: ms,
+        endTimeMs: Date.now() + ms,
+        status: "running",
+        pomodoroEnabled: false,
+        phases: undefined,
+        activePhaseIndex: undefined,
+        laps: [],
+      }));
+      setMode("timer");
+      showToast(`Started ${model.name} timer`);
+    },
+    [showToast]
+  );
+
+  const handleSaveCustomModel = useCallback(
+    (model: StudyModel) => {
+      setCustomModels((prev) => [model, ...prev]);
+      showToast(`Saved "${model.name}"`);
+    },
+    [showToast]
+  );
+
+  const handleDeleteCustomModel = useCallback(
+    (id: string) => {
+      setCustomModels((prev) => prev.filter((m) => m.id !== id));
+      showToast("Custom model removed");
+    },
+    [showToast]
+  );
+
+  const handleUpdateObjective = useCallback((objective: string) => {
+    setTimer((prev) => ({ ...prev, objective }));
+  }, []);
+
+  const handleNextSequencePhase = useCallback(() => {
+    setTimer((prev) => {
+      if (!prev.phases || prev.phases.length === 0) return prev;
+      const nextIdx = (prev.activePhaseIndex ?? 0) + 1;
+      if (nextIdx >= prev.phases.length) return prev;
+      const nextPhaseObj = prev.phases[nextIdx];
+      const nextMs = nextPhaseObj.minutes * 60 * 1000;
+      return {
+        ...prev,
+        label: nextPhaseObj.label,
+        durationMs: nextMs,
+        remainingMs: nextMs,
+        endTimeMs: prev.status === "running" ? Date.now() + nextMs : null,
+        activePhaseIndex: nextIdx,
+        laps: [],
+      };
+    });
+  }, []);
+
+  const handleChangeSoundscape = useCallback((id: SoundscapeId) => {
+    setSoundscape(id);
+    startSoundscape(id);
+  }, []);
+
+  const handleCycleDailyGoal = useCallback(() => {
+    const goals = [120, 240, 360, 480, 600]; // 2h, 4h, 6h, 8h, 10h
+    setTimer((prev) => {
+      const current = prev.dailyGoalMinutes ?? 480;
+      const next = goals[(goals.indexOf(current) + 1) % goals.length];
+      showToast(`Daily study target: ${Math.round(next / 60)}h`);
+      return { ...prev, dailyGoalMinutes: next };
+    });
+  }, [showToast]);
+
+  const handleSaveReflection = useCallback(
+    (rating: ReflectionRating, note: string) => {
+      const todayKey = getTodayKey();
+      const entry: SessionReflection = {
+        id: `refl-${crypto.randomUUID().slice(0, 8)}`,
+        label: timer.label,
+        minutes: Math.max(1, Math.round(timer.durationMs / 60_000)),
+        rating,
+        note: note || undefined,
+        timestamp: Date.now(),
+      };
+      setReflections((prev) => [entry, ...prev].slice(0, 50));
+      setTimer((prev) => {
+        const isNewDay = prev.lastStreakDate !== todayKey;
+        return {
+          ...prev,
+          streakDays: isNewDay ? (prev.streakDays ?? 0) + 1 : Math.max(1, prev.streakDays ?? 1),
+          lastStreakDate: todayKey,
+        };
+      });
+      showToast("Reflection saved! Streak updated.");
+    },
+    [timer.label, timer.durationMs, showToast]
+  );
+
+  const handleAddDistraction = useCallback(
+    (note: string, trigger: DistractionTrigger) => {
+      const entry: DistractionEntry = {
+        id: `dist-${crypto.randomUUID().slice(0, 8)}`,
+        note,
+        trigger,
+        timestamp: Date.now(),
+      };
+      setDistractions((prev) => [entry, ...prev].slice(0, 100));
+      showToast("Distraction logged — back to focus");
+    },
+    [showToast]
+  );
+
+  const handleDeleteDistraction = useCallback((id: string) => {
+    setDistractions((prev) => prev.filter((d) => d.id !== id));
+  }, []);
+
+  const handleClearDistractions = useCallback(() => {
+    setDistractions([]);
+    showToast("Distraction register cleared");
+  }, [showToast]);
+
+  const handleAddMotivation = useCallback(
+    (quote: string) => {
+      setCustomMotivations((prev) => [quote, ...prev].slice(0, 30));
+      showToast("Motivation saved");
+    },
+    [showToast]
+  );
+
+  const handleChangeTheme = useCallback(
+    (themeId: ThemeId) => {
+      if (mode === "timer") {
+        setTimer((prev) => ({ ...prev, theme: themeId }));
+      } else if (activeEvent) {
+        setEvents((prev) =>
+          prev.map((e) => (e.id === activeEvent.id ? { ...e, theme: themeId } : e))
+        );
+      }
+    },
+    [mode, activeEvent]
+  );
 
   // Event CRUD handlers
   const handleSaveEvent = useCallback(
@@ -736,6 +1052,60 @@ export function CountdownApp() {
     );
   }, [showToast]);
 
+  const handleCycleSoundscape = useCallback(() => {
+    const order: SoundscapeId[] = ["none", "brown", "rain", "binaural"];
+    const next = order[(order.indexOf(soundscape) + 1) % order.length];
+    handleChangeSoundscape(next);
+  }, [soundscape, handleChangeSoundscape]);
+
+  const toggleMiniPlayer = useCallback(async () => {
+    if (pipWindowRef.current && !pipWindowRef.current.closed) {
+      pipWindowRef.current.close();
+      pipWindowRef.current = null;
+      setPipContainer(null);
+      return;
+    }
+
+    const pipApi = (
+      window as unknown as {
+        documentPictureInPicture?: {
+          requestWindow: (opts?: { width?: number; height?: number }) => Promise<Window>;
+        };
+      }
+    ).documentPictureInPicture;
+
+    if (pipApi) {
+      try {
+        const pipWin = await pipApi.requestWindow({ width: 300, height: 320 });
+        pipWindowRef.current = pipWin;
+        const doc = pipWin.document;
+
+        // Copy active theme attribute & stylesheets so Tailwind styles match the main app
+        doc.documentElement.dataset.theme = colorMode;
+        document.querySelectorAll('link[rel="stylesheet"], style').forEach((node) => {
+          doc.head.appendChild(node.cloneNode(true));
+        });
+        doc.body.style.margin = "0";
+        doc.body.style.overflow = "hidden";
+
+        const container = doc.createElement("div");
+        doc.body.appendChild(container);
+        setPipContainer(container);
+
+        pipWin.addEventListener("pagehide", () => {
+          pipWindowRef.current = null;
+          setPipContainer(null);
+        });
+        showToast("Mini player opened");
+        return;
+      } catch {
+        // Fall through to in-page mini player
+      }
+    }
+
+    setMiniPlayerOpen((v) => !v);
+  }, [colorMode, showToast]);
+
   const toggleFullscreen = useCallback(() => {
     setZenMode((prev) => {
       const next = !prev;
@@ -793,7 +1163,9 @@ export function CountdownApp() {
 
       if (e.key === "Escape") {
         setModalOpen(false);
-        setShowShortcuts(false);
+        setSettingsOpen(false);
+        setSosOpen(false);
+        setToolkitOpen(false);
         if (zenMode) {
           setZenMode(false);
           if (document.fullscreenElement && document.exitFullscreen) {
@@ -803,7 +1175,7 @@ export function CountdownApp() {
         return;
       }
 
-      if (isTyping || modalOpen) return;
+      if (isTyping || modalOpen || settingsOpen || sosOpen || toolkitOpen) return;
 
       const lower = e.key.toLowerCase();
       if (lower === "n") {
@@ -838,13 +1210,13 @@ export function CountdownApp() {
         e.preventDefault();
         handleTimerStartPause();
       } else if (e.key === "?") {
-        setShowShortcuts((v) => !v);
+        setSettingsOpen((v) => !v);
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [modalOpen, zenMode, mode, toggleFullscreen, toggleTick, handleTimerStartPause, stepUnitView]);
+  }, [modalOpen, settingsOpen, sosOpen, toolkitOpen, zenMode, mode, toggleFullscreen, toggleTick, handleTimerStartPause, stepUnitView]);
 
   // Avoid SSR/hydration mismatch with wall-clock time
   if (!mounted) {
@@ -888,8 +1260,8 @@ export function CountdownApp() {
 
       <div
         className={`relative z-10 mx-auto w-full transition-all duration-300 ${zenMode
-            ? "flex min-h-screen flex-col items-center justify-center px-6 py-10 max-w-6xl"
-            : "max-w-5xl px-4 sm:px-6 lg:px-8 pt-5 pb-20"
+          ? "flex min-h-screen flex-col items-center justify-center px-6 py-10 max-w-6xl"
+          : "max-w-5xl px-4 sm:px-6 lg:px-8 pt-5 pb-20"
           }`}
       >
         {/* Top bar */}
@@ -905,7 +1277,7 @@ export function CountdownApp() {
               <div>
                 <div className="flex items-center gap-2">
                   <span className="text-base font-bold tracking-tight leading-none">
-                    Amaan
+                    Epoch
                   </span>
                   <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-2 py-0.5 text-[10px] font-mono tabular-nums text-[var(--fg-subtle)]">
                     <span
@@ -930,8 +1302,8 @@ export function CountdownApp() {
                 type="button"
                 onClick={() => setMode("countdowns")}
                 className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${mode === "countdowns"
-                    ? "bg-[var(--fg)] text-[var(--bg)] shadow-sm"
-                    : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                  ? "bg-[var(--fg)] text-[var(--bg)] shadow-sm"
+                  : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
                   }`}
               >
                 <IconClock width={13} height={13} />
@@ -941,8 +1313,8 @@ export function CountdownApp() {
                 type="button"
                 onClick={() => setMode("timer")}
                 className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${mode === "timer"
-                    ? "bg-[var(--fg)] text-[var(--bg)] shadow-sm"
-                    : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                  ? "bg-[var(--fg)] text-[var(--bg)] shadow-sm"
+                  : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
                   }`}
               >
                 <IconTimer width={13} height={13} />
@@ -954,52 +1326,25 @@ export function CountdownApp() {
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={toggleTick}
-                title={`Mechanical tick: ${tickEnabled ? "On" : "Off"} (T)`}
-                aria-label="Toggle mechanical tick sound"
-                className={`flex h-9 w-9 items-center justify-center rounded-full border transition cursor-pointer ${tickEnabled
+                onClick={() => setSettingsOpen(true)}
+                title="Settings (Watch style, colors, theme, sound)"
+                aria-label="Open Settings"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
+              >
+                <IconSettings width={15} height={15} />
+              </button>
+              <button
+                type="button"
+                onClick={toggleMiniPlayer}
+                title="Mini Player Mode"
+                aria-label="Toggle Mini Player Mode"
+                className={`flex h-9 w-9 items-center justify-center rounded-full border transition cursor-pointer ${
+                  miniPlayerOpen
                     ? "border-[var(--accent)] bg-[var(--surface-elevated)] text-[var(--accent)]"
                     : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)]"
-                  }`}
+                }`}
               >
-                <IconActivity width={15} height={15} />
-              </button>
-              <button
-                type="button"
-                onClick={cycleChime}
-                title={`Chime: ${chimeStyle} (click to cycle)`}
-                aria-label="Toggle sound chime"
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
-              >
-                {chimeStyle === "none" ? (
-                  <IconVolumeOff width={16} height={16} />
-                ) : (
-                  <IconVolume width={16} height={16} />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setColorMode((m) => (m === "dark" ? "light" : "dark"))
-                }
-                title={`Switch to ${colorMode === "dark" ? "light" : "dark"} mode`}
-                aria-label="Toggle light or dark theme"
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
-              >
-                {colorMode === "dark" ? (
-                  <IconSun width={16} height={16} />
-                ) : (
-                  <IconMoon width={16} height={16} />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowShortcuts(true)}
-                title="Keyboard shortcuts (?)"
-                aria-label="Show keyboard shortcuts"
-                className="hidden md:flex h-9 w-9 items-center justify-center rounded-full border border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)] transition cursor-pointer"
-              >
-                <IconKeyboard width={16} height={16} />
+                <IconPip width={15} height={15} />
               </button>
               <button
                 type="button"
@@ -1047,8 +1392,8 @@ export function CountdownApp() {
               {/* Hero countdown card */}
               <div
                 className={`${zenMode
-                    ? "text-center"
-                    : "rounded-[2rem] border border-[var(--card-border)] bg-[var(--surface)] backdrop-blur-xl p-6 sm:p-10 shadow-[0_32px_90px_-42px_rgba(0,0,0,0.68)] text-center"
+                  ? "text-center"
+                  : "rounded-[2rem] border border-[var(--card-border)] bg-[var(--surface)] backdrop-blur-xl p-6 sm:p-10 shadow-[0_32px_90px_-42px_rgba(0,0,0,0.68)] text-center"
                   }`}
               >
                 {/* Badge row */}
@@ -1083,8 +1428,8 @@ export function CountdownApp() {
                 {/* Title & subtitle */}
                 <h1
                   className={`font-semibold tracking-tight text-[var(--fg)] ${zenMode
-                      ? "text-3xl sm:text-5xl md:text-6xl"
-                      : "text-2xl sm:text-4xl md:text-5xl"
+                    ? "text-3xl sm:text-5xl md:text-6xl"
+                    : "text-2xl sm:text-4xl md:text-5xl"
                     }`}
                 >
                   {activeEvent.title}
@@ -1146,8 +1491,8 @@ export function CountdownApp() {
                             setUnitMode("standard");
                           }}
                           className={`rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer ${displayStyle === s.id && unitMode === "standard"
-                              ? "bg-[var(--fg)] text-[var(--bg)] shadow-sm"
-                              : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                            ? "bg-[var(--fg)] text-[var(--bg)] shadow-sm"
+                            : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
                             }`}
                         >
                           {s.label}
@@ -1250,8 +1595,8 @@ export function CountdownApp() {
           <main className="w-full">
             <div
               className={`${zenMode
-                  ? ""
-                  : "rounded-[2rem] border border-[var(--card-border)] bg-[var(--surface)] backdrop-blur-xl p-6 sm:p-10 shadow-[0_32px_90px_-42px_rgba(0,0,0,0.68)]"
+                ? ""
+                : "rounded-[2rem] border border-[var(--card-border)] bg-[var(--surface)] backdrop-blur-xl p-6 sm:p-10 shadow-[0_32px_90px_-42px_rgba(0,0,0,0.68)]"
                 }`}
             >
               <QuickTimer
@@ -1264,8 +1609,19 @@ export function CountdownApp() {
                 onSetCustom={handleTimerCustom}
                 onTogglePomodoro={handleTogglePomodoro}
                 onSelectPhase={handleSelectPhase}
-                onThemeChange={handleTimerThemeChange}
                 onRecordLap={handleRecordLap}
+                onRenameLap={handleRenameLap}
+                onUpdateObjective={handleUpdateObjective}
+                onNextSequencePhase={handleNextSequencePhase}
+                onOpenModels={() => {
+                  setToolkitTab("models");
+                  setToolkitOpen(true);
+                }}
+                onOpenSos={() => setSosOpen(true)}
+                soundscape={soundscape}
+                onChangeSoundscape={handleChangeSoundscape}
+                onCycleDailyGoal={handleCycleDailyGoal}
+                onSaveReflection={handleSaveReflection}
               />
             </div>
 
@@ -1314,53 +1670,106 @@ export function CountdownApp() {
         onSave={handleSaveEvent}
       />
 
-      {/* Keyboard Shortcuts Modal */}
-      {showShortcuts && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-          onClick={() => setShowShortcuts(false)}
-        >
-          <div
-            className="w-full max-w-sm rounded-3xl border border-[var(--card-border)] bg-[var(--surface-elevated)] p-6 shadow-2xl animate-panel-in"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-semibold text-[var(--fg)]">
-                Keyboard Shortcuts
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowShortcuts(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--card-border)] text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
-                aria-label="Close shortcuts"
-              >
-                <IconX width={14} height={14} />
-              </button>
-            </div>
-            <ul className="space-y-2.5 text-sm">
-              {[
-                { key: "N", desc: "New countdown" },
-                { key: "F", desc: "Toggle Zen fullscreen" },
-                { key: "← / →", desc: "Previous / next view" },
-                { key: "1–4", desc: "Switch clock style" },
-                { key: "T", desc: "Toggle mechanical tick" },
-                { key: "Space", desc: "Start / pause quick timer" },
-                { key: "?", desc: "Toggle shortcuts help" },
-                { key: "Esc", desc: "Close modal / exit Zen" },
-              ].map((item) => (
-                <li
-                  key={item.key}
-                  className="flex items-center justify-between text-[var(--fg-muted)]"
-                >
-                  <span>{item.desc}</span>
-                  <kbd className="rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-2 py-0.5 font-mono text-xs text-[var(--fg)]">
-                    {item.key}
-                  </kbd>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
+      {/* Settings Modal */}
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        colorMode={colorMode}
+        onToggleColorMode={() => setColorMode((m) => (m === "dark" ? "light" : "dark"))}
+        displayStyle={displayStyle}
+        onChangeDisplayStyle={(style) => {
+          setDisplayStyle(style);
+          setUnitMode("standard");
+        }}
+        activeThemeId={activeTheme.id}
+        onChangeTheme={handleChangeTheme}
+        chimeStyle={chimeStyle}
+        onChangeChime={(style) => {
+          setChimeStyle(style);
+          if (style !== "none") playChime(style);
+        }}
+        tickEnabled={tickEnabled}
+        onToggleTick={toggleTick}
+      />
+
+      {/* Psychological SOS Modal */}
+      <SosModal
+        open={sosOpen}
+        onClose={() => setSosOpen(false)}
+        accentColor={activeTheme.accent}
+        gradient={activeTheme.gradient}
+        onStartMicroTimer={handleStartMicroTimer}
+        onOpenDistractionList={() => {
+          setToolkitTab("distractions");
+          setToolkitOpen(true);
+        }}
+      />
+
+      {/* Study Toolkit Modal (Models, Distractions, Motivations) */}
+      <StudyToolkitModal
+        key={toolkitTab}
+        open={toolkitOpen}
+        initialTab={toolkitTab}
+        onClose={() => setToolkitOpen(false)}
+        accentColor={activeTheme.accent}
+        gradient={activeTheme.gradient}
+        onStartModelTimer={handleStartModelTimer}
+        customModels={customModels}
+        onSaveCustomModel={handleSaveCustomModel}
+        onDeleteCustomModel={handleDeleteCustomModel}
+        distractions={distractions}
+        onAddDistraction={handleAddDistraction}
+        onDeleteDistraction={handleDeleteDistraction}
+        onClearDistractions={handleClearDistractions}
+        customMotivations={customMotivations}
+        onAddMotivation={handleAddMotivation}
+      />
+
+      {/* Reactive Mini Player (Document PiP portal when open) */}
+      {pipContainer &&
+        createPortal(
+          <MiniPlayer
+            isPip
+            mode={mode}
+            timer={timer}
+            remainingMs={liveTimerRemainingMs}
+            countdownTitle={activeEvent?.title ?? "Epoch"}
+            countdownBreakdown={activeBreakdown}
+            theme={activeTheme}
+            soundscape={soundscape}
+            onClose={() => {
+              pipWindowRef.current?.close();
+              pipWindowRef.current = null;
+              setPipContainer(null);
+            }}
+            onStartPause={handleTimerStartPause}
+            onReset={handleTimerReset}
+            onAddTime={handleTimerAddTime}
+            onRecordLap={handleRecordLap}
+            onNextPhase={handleNextSequencePhase}
+            onCycleSoundscape={handleCycleSoundscape}
+          />,
+          pipContainer
+        )}
+
+      {/* In-page Mini Player fallback */}
+      {miniPlayerOpen && !pipContainer && (
+        <MiniPlayer
+          mode={mode}
+          timer={timer}
+          remainingMs={liveTimerRemainingMs}
+          countdownTitle={activeEvent?.title ?? "Epoch"}
+          countdownBreakdown={activeBreakdown}
+          theme={activeTheme}
+          soundscape={soundscape}
+          onClose={() => setMiniPlayerOpen(false)}
+          onStartPause={handleTimerStartPause}
+          onReset={handleTimerReset}
+          onAddTime={handleTimerAddTime}
+          onRecordLap={handleRecordLap}
+          onNextPhase={handleNextSequencePhase}
+          onCycleSoundscape={handleCycleSoundscape}
+        />
       )}
 
       {/* Toast notification */}
