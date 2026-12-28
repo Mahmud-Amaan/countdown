@@ -108,6 +108,45 @@ const DEFAULT_TIMER: QuickTimerState = {
   laps: [],
 };
 
+const isFocusTimerPhase = (timerState: QuickTimerState): boolean => {
+  if (timerState.status !== "running" && timerState.status !== "paused") {
+    return false;
+  }
+  const seqPhase =
+    timerState.phases && timerState.phases.length > 0
+      ? timerState.phases[timerState.activePhaseIndex ?? 0]
+      : null;
+  return seqPhase
+    ? seqPhase.kind !== "break"
+    : !timerState.pomodoroEnabled ||
+        (timerState.pomodoroPhase ?? "focus") === "focus";
+};
+
+const focusElapsedMinutes = (
+  timerState: QuickTimerState,
+  nowMs = Date.now()
+): number => {
+  if (!isFocusTimerPhase(timerState)) return 0;
+  const remainingMs =
+    timerState.status === "running" && timerState.endTimeMs !== null
+      ? Math.max(0, timerState.endTimeMs - nowMs)
+      : timerState.remainingMs;
+  return Math.max(0, timerState.durationMs - remainingMs) / 60_000;
+};
+
+const withCommittedFocus = (
+  timerState: QuickTimerState,
+  nowMs = Date.now()
+): QuickTimerState => {
+  const elapsedMinutes = focusElapsedMinutes(timerState, nowMs);
+  if (elapsedMinutes <= 0) return timerState;
+  return {
+    ...timerState,
+    totalFocusMinutes: (timerState.totalFocusMinutes ?? 0) + elapsedMinutes,
+    statsDate: getTodayKey(),
+  };
+};
+
 export function CountdownApp() {
   const [mounted, setMounted] = useState(false);
   const [nowMs, setNowMs] = useState(0);
@@ -246,6 +285,19 @@ export function CountdownApp() {
           const parsedTimer = JSON.parse(rawTimer) as QuickTimerState;
           if (parsedTimer && typeof parsedTimer.durationMs === "number") {
             const rollover = parsedTimer.statsDate !== todayKey;
+            const parsedPhases = Array.isArray(parsedTimer.phases)
+              ? parsedTimer.phases
+              : undefined;
+            const keepPhases =
+              parsedTimer.status !== "completed" &&
+              !!parsedPhases &&
+              parsedPhases.length > 0;
+            const activePhaseIndex = keepPhases
+              ? Math.min(
+                  Math.max(0, parsedTimer.activePhaseIndex ?? 0),
+                  (parsedPhases?.length ?? 1) - 1
+                )
+              : undefined;
             setTimer({
               ...DEFAULT_TIMER,
               ...parsedTimer,
@@ -253,6 +305,8 @@ export function CountdownApp() {
               totalFocusMinutes: rollover ? 0 : parsedTimer.totalFocusMinutes ?? 0,
               statsDate: todayKey,
               laps: Array.isArray(parsedTimer.laps) ? parsedTimer.laps : [],
+              phases: keepPhases ? parsedPhases : undefined,
+              activePhaseIndex,
             });
           }
         } else {
@@ -478,9 +532,17 @@ export function CountdownApp() {
         const currentPhase = currentTimer.pomodoroPhase ?? "focus";
         const currentRound = currentTimer.pomodoroRound ?? 1;
 
-        if (currentPhase === "focus" || !currentTimer.pomodoroEnabled) {
+        const activeSeqPhase =
+          currentTimer.phases && currentTimer.phases.length > 0
+            ? currentTimer.phases[currentTimer.activePhaseIndex ?? 0]
+            : null;
+        const shouldCountAsFocus = activeSeqPhase
+          ? activeSeqPhase.kind !== "break"
+          : currentPhase === "focus" || !currentTimer.pomodoroEnabled;
+
+        if (shouldCountAsFocus) {
           completedSessions += 1;
-          totalFocusMinutes += Math.max(1, Math.round(currentTimer.durationMs / 60_000));
+          totalFocusMinutes += currentTimer.durationMs / 60_000;
         }
 
         if (currentTimer.phases && currentTimer.phases.length > 0) {
@@ -515,6 +577,8 @@ export function CountdownApp() {
               completedSessions,
               totalFocusMinutes,
               statsDate: todayKey,
+              phases: undefined,
+              activePhaseIndex: undefined,
             };
             timerRef.current = finished;
             setTimer(finished);
@@ -661,27 +725,35 @@ export function CountdownApp() {
   }, []);
 
   const handleTimerReset = useCallback(() => {
-    setTimer((prev) => ({
-      ...prev,
-      remainingMs: prev.durationMs,
-      endTimeMs: null,
-      status: "idle",
-      laps: [],
-    }));
+    setTimer((prev) => {
+      const committed = withCommittedFocus(prev);
+      return {
+        ...committed,
+        remainingMs: committed.durationMs,
+        endTimeMs: null,
+        status: "idle",
+        laps: [],
+      };
+    });
   }, []);
 
   const handleTimerPreset = useCallback((minutes: number, label: string) => {
     const ms = minutes * 60 * 1000;
-    setTimer((prev) => ({
-      ...prev,
-      label,
-      durationMs: ms,
-      remainingMs: ms,
-      endTimeMs: null,
-      status: "idle",
-      pomodoroEnabled: false,
-      laps: [],
-    }));
+    setTimer((prev) => {
+      const committed = withCommittedFocus(prev);
+      return {
+        ...committed,
+        label,
+        durationMs: ms,
+        remainingMs: ms,
+        endTimeMs: null,
+        status: "idle",
+        pomodoroEnabled: false,
+        phases: undefined,
+        activePhaseIndex: undefined,
+        laps: [],
+      };
+    });
   }, []);
 
   const handleTimerAddTime = useCallback((ms: number) => {
@@ -693,12 +765,15 @@ export function CountdownApp() {
           endTimeMs: prev.endTimeMs + ms,
         };
       }
+      if (prev.status === "completed") {
+        return { ...prev, durationMs: ms, remainingMs: ms, status: "paused" };
+      }
       const nextRemaining = prev.remainingMs + ms;
       return {
         ...prev,
-        durationMs: Math.max(prev.durationMs, nextRemaining),
+        durationMs: prev.durationMs + ms,
         remainingMs: nextRemaining,
-        status: prev.status === "completed" ? "paused" : prev.status,
+        status: prev.status,
       };
     });
   }, []);
@@ -706,16 +781,21 @@ export function CountdownApp() {
   const handleTimerCustom = useCallback(
     (h: number, m: number, s: number, label: string) => {
       const ms = (h * 3600 + m * 60 + s) * 1000;
-      setTimer((prev) => ({
-        ...prev,
-        label,
-        durationMs: ms,
-        remainingMs: ms,
-        endTimeMs: null,
-        status: "idle",
-        pomodoroEnabled: false,
-        laps: [],
-      }));
+      setTimer((prev) => {
+        const committed = withCommittedFocus(prev);
+        return {
+          ...committed,
+          label,
+          durationMs: ms,
+          remainingMs: ms,
+          endTimeMs: null,
+          status: "idle",
+          pomodoroEnabled: false,
+          phases: undefined,
+          activePhaseIndex: undefined,
+          laps: [],
+        };
+      });
     },
     []
   );
@@ -726,8 +806,9 @@ export function CountdownApp() {
       if (nextEnabled) {
         const cfg = PHASE_DURATIONS.focus;
         const ms = cfg.minutes * 60 * 1000;
+        const committed = withCommittedFocus(prev);
         return {
-          ...prev,
+          ...committed,
           pomodoroEnabled: true,
           pomodoroPhase: "focus",
           label: cfg.label,
@@ -735,6 +816,8 @@ export function CountdownApp() {
           remainingMs: ms,
           endTimeMs: null,
           status: "idle",
+          phases: undefined,
+          activePhaseIndex: undefined,
           laps: [],
         };
       }
@@ -745,16 +828,21 @@ export function CountdownApp() {
   const handleSelectPhase = useCallback((phase: PomodoroPhase) => {
     const cfg = PHASE_DURATIONS[phase];
     const ms = cfg.minutes * 60 * 1000;
-    setTimer((prev) => ({
-      ...prev,
-      pomodoroPhase: phase,
-      label: cfg.label,
-      durationMs: ms,
-      remainingMs: ms,
-      endTimeMs: null,
-      status: "idle",
-      laps: [],
-    }));
+    setTimer((prev) => {
+      const committed = withCommittedFocus(prev);
+      return {
+        ...committed,
+        pomodoroPhase: phase,
+        label: cfg.label,
+        durationMs: ms,
+        remainingMs: ms,
+        endTimeMs: null,
+        status: "idle",
+        phases: undefined,
+        activePhaseIndex: undefined,
+        laps: [],
+      };
+    });
   }, []);
 
   const handleTimerThemeChange = useCallback((theme: ThemeId) => {
@@ -790,16 +878,21 @@ export function CountdownApp() {
   const handleStartMicroTimer = useCallback(
     (minutes: number, label: string) => {
       const ms = minutes * 60 * 1000;
-      setTimer((prev) => ({
-        ...prev,
-        label,
-        durationMs: ms,
-        remainingMs: ms,
-        endTimeMs: Date.now() + ms,
-        status: "running",
-        pomodoroEnabled: false,
-        laps: [],
-      }));
+      setTimer((prev) => {
+        const committed = withCommittedFocus(prev);
+        return {
+          ...committed,
+          label,
+          durationMs: ms,
+          remainingMs: ms,
+          endTimeMs: Date.now() + ms,
+          status: "running",
+          pomodoroEnabled: false,
+          phases: undefined,
+          activePhaseIndex: undefined,
+          laps: [],
+        };
+      });
       setMode("timer");
       showToast(`Started ${label}`);
     },
@@ -811,35 +904,41 @@ export function CountdownApp() {
       if (model.phases && model.phases.length > 0) {
         const first = model.phases[0];
         const ms = first.minutes * 60 * 1000;
-        setTimer((prev) => ({
-          ...prev,
-          label: first.label,
-          durationMs: ms,
-          remainingMs: ms,
-          endTimeMs: Date.now() + ms,
-          status: "running",
-          pomodoroEnabled: false,
-          phases: model.phases,
-          activePhaseIndex: 0,
-          laps: [],
-        }));
+        setTimer((prev) => {
+          const committed = withCommittedFocus(prev);
+          return {
+            ...committed,
+            label: first.label,
+            durationMs: ms,
+            remainingMs: ms,
+            endTimeMs: Date.now() + ms,
+            status: "running",
+            pomodoroEnabled: false,
+            phases: model.phases,
+            activePhaseIndex: 0,
+            laps: [],
+          };
+        });
         setMode("timer");
         showToast(`Started ${model.name} — Phase 1: ${first.label}`);
         return;
       }
       const ms = model.focusMinutes * 60 * 1000;
-      setTimer((prev) => ({
-        ...prev,
-        label: `${model.name} (${model.focusMinutes}m)`,
-        durationMs: ms,
-        remainingMs: ms,
-        endTimeMs: Date.now() + ms,
-        status: "running",
-        pomodoroEnabled: false,
-        phases: undefined,
-        activePhaseIndex: undefined,
-        laps: [],
-      }));
+      setTimer((prev) => {
+        const committed = withCommittedFocus(prev);
+        return {
+          ...committed,
+          label: `${model.name} (${model.focusMinutes}m)`,
+          durationMs: ms,
+          remainingMs: ms,
+          endTimeMs: Date.now() + ms,
+          status: "running",
+          pomodoroEnabled: false,
+          phases: undefined,
+          activePhaseIndex: undefined,
+          laps: [],
+        };
+      });
       setMode("timer");
       showToast(`Started ${model.name} timer`);
     },
@@ -873,8 +972,9 @@ export function CountdownApp() {
       if (nextIdx >= prev.phases.length) return prev;
       const nextPhaseObj = prev.phases[nextIdx];
       const nextMs = nextPhaseObj.minutes * 60 * 1000;
+      const committed = withCommittedFocus(prev);
       return {
-        ...prev,
+        ...committed,
         label: nextPhaseObj.label,
         durationMs: nextMs,
         remainingMs: nextMs,
@@ -890,15 +990,25 @@ export function CountdownApp() {
     startSoundscape(id);
   }, []);
 
-  const handleCycleDailyGoal = useCallback(() => {
-    const goals = [120, 240, 360, 480, 600]; // 2h, 4h, 6h, 8h, 10h
-    setTimer((prev) => {
-      const current = prev.dailyGoalMinutes ?? 480;
-      const next = goals[(goals.indexOf(current) + 1) % goals.length];
-      showToast(`Daily study target: ${Math.round(next / 60)}h`);
-      return { ...prev, dailyGoalMinutes: next };
-    });
-  }, [showToast]);
+  const handleSetDailyGoal = useCallback(
+    (minutes: number) => {
+      const clamped = Math.max(15, Math.min(1440, minutes));
+      setTimer((prev) => ({ ...prev, dailyGoalMinutes: clamped }));
+      const h = Math.floor(clamped / 60);
+      const m = clamped % 60;
+      const label = h === 0 ? `${m}m` : m === 0 ? `${h}h` : `${h}h ${m}m`;
+      showToast(`Daily study target: ${label}`);
+    },
+    [showToast]
+  );
+
+  const handleAdjustFocusMinutes = useCallback((deltaMinutes: number) => {
+    setTimer((prev) => ({
+      ...prev,
+      totalFocusMinutes: Math.max(0, (prev.totalFocusMinutes ?? 0) + deltaMinutes),
+      statsDate: getTodayKey(),
+    }));
+  }, []);
 
   const handleSaveReflection = useCallback(
     (rating: ReflectionRating, note: string) => {
@@ -1620,7 +1730,8 @@ export function CountdownApp() {
                 onOpenSos={() => setSosOpen(true)}
                 soundscape={soundscape}
                 onChangeSoundscape={handleChangeSoundscape}
-                onCycleDailyGoal={handleCycleDailyGoal}
+                onSetDailyGoal={handleSetDailyGoal}
+                onAdjustFocusMinutes={handleAdjustFocusMinutes}
                 onSaveReflection={handleSaveReflection}
               />
             </div>

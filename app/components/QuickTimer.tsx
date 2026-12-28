@@ -39,7 +39,8 @@ interface QuickTimerProps {
   onOpenSos: () => void;
   soundscape: SoundscapeId;
   onChangeSoundscape: (id: SoundscapeId) => void;
-  onCycleDailyGoal: () => void;
+  onSetDailyGoal: (minutes: number) => void;
+  onAdjustFocusMinutes: (deltaMinutes: number) => void;
   onSaveReflection: (rating: ReflectionRating, note: string) => void;
 }
 
@@ -76,10 +77,12 @@ export function QuickTimer({
   onOpenSos,
   soundscape,
   onChangeSoundscape,
-  onCycleDailyGoal,
+  onSetDailyGoal,
+  onAdjustFocusMinutes,
   onSaveReflection,
 }: QuickTimerProps) {
   const [showCustom, setShowCustom] = useState(false);
+  const [showGoalEditor, setShowGoalEditor] = useState(false);
   const [customH, setCustomH] = useState(0);
   const [customM, setCustomM] = useState(10);
   const [customS, setCustomS] = useState(0);
@@ -104,9 +107,31 @@ export function QuickTimer({
   const dashOffset = circumference * (1 - progress);
 
   const sessions = timer.completedSessions ?? 0;
-  const focusMinutes = timer.totalFocusMinutes ?? 0;
-  const dailyGoalMinutes = timer.dailyGoalMinutes ?? 480;
-  const dailyPct = Math.min(100, Math.round((focusMinutes / dailyGoalMinutes) * 100));
+  const activeSeqPhase =
+    timer.phases && timer.phases.length > 0
+      ? timer.phases[timer.activePhaseIndex ?? 0]
+      : null;
+  const isFocusPhase = activeSeqPhase
+    ? activeSeqPhase.kind !== "break"
+    : !timer.pomodoroEnabled || (timer.pomodoroPhase ?? "focus") === "focus";
+  const liveElapsedMinutes =
+    (timer.status === "running" || timer.status === "paused") && isFocusPhase
+      ? Math.max(0, timer.durationMs - remainingMs) / 60_000
+      : 0;
+  const focusMinutes = (timer.totalFocusMinutes ?? 0) + liveElapsedMinutes;
+  const dailyGoalMinutes = Math.max(15, timer.dailyGoalMinutes ?? 480);
+  const dailyPctExact = Math.min(100, (focusMinutes / dailyGoalMinutes) * 100);
+  const dailyPct = Math.round(dailyPctExact);
+  const remainingGoalMinutes = Math.max(0, dailyGoalMinutes - focusMinutes);
+  const formatHm = (mins: number) => {
+    const total = Math.max(0, Math.floor(mins));
+    const h = Math.floor(total / 60);
+    const m = total % 60;
+    if (h === 0) return `${m}m`;
+    if (m === 0) return `${h}h`;
+    return `${h}h ${m}m`;
+  };
+  const goalHoursDefault = Number((dailyGoalMinutes / 60).toFixed(2));
   const streakDays = timer.streakDays ?? 0;
   const pomodoroRound = timer.pomodoroRound ?? 1;
   const laps = timer.laps ?? [];
@@ -154,9 +179,13 @@ export function QuickTimer({
 
         <button
           type="button"
-          onClick={onCycleDailyGoal}
-          title="Daily study target (click to change: 2h / 4h / 6h / 8h / 10h)"
-          className="inline-flex items-center gap-2 rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-3.5 py-1.5 text-xs text-[var(--fg-muted)] hover:border-[var(--accent)] transition cursor-pointer"
+          onClick={() => setShowGoalEditor((v) => !v)}
+          title="Click to customize daily study target"
+          className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs transition cursor-pointer ${
+            showGoalEditor || dailyPctExact >= 100
+              ? "border-[var(--accent)] bg-[var(--surface-elevated)] text-[var(--fg)]"
+              : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:border-[var(--accent)]"
+          }`}
         >
           {/* Mini SVG Daily Target Ring */}
           <svg width="16" height="16" viewBox="0 0 20 20" className="-rotate-90 shrink-0">
@@ -177,14 +206,16 @@ export function QuickTimer({
               strokeWidth="2.5"
               strokeLinecap="round"
               strokeDasharray={47.12}
-              strokeDashoffset={47.12 * (1 - dailyPct / 100)}
+              strokeDashoffset={47.12 * (1 - dailyPctExact / 100)}
+              className="transition-[stroke-dashoffset] duration-300"
             />
           </svg>
           <span className="font-mono font-medium text-[var(--fg)]">
-            {focusMinutes}m
+            {formatHm(focusMinutes)}
           </span>
           <span className="opacity-50">/</span>
-          <span className="font-mono">{Math.round(dailyGoalMinutes / 60)}h</span>
+          <span className="font-mono">{formatHm(dailyGoalMinutes)}</span>
+          <span className="text-[10px] font-mono opacity-65">{dailyPct}%</span>
           {streakDays > 0 && (
             <>
               <span className="opacity-40">·</span>
@@ -214,6 +245,116 @@ export function QuickTimer({
           <span>SOS</span>
         </button>
       </div>
+
+      {/* Expandable Daily Study Target panel */}
+      {showGoalEditor && (
+        <div className="mb-5 w-full max-w-md rounded-2xl border border-[var(--card-border)] bg-[var(--surface-elevated)] p-4 space-y-3 animate-panel-in">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-[var(--fg)]">
+                Daily Study Target
+              </div>
+              <div className="text-[11px] text-[var(--fg-muted)]">
+                {dailyPctExact >= 100
+                  ? "Target reached today! Great discipline."
+                  : `${formatHm(remainingGoalMinutes)} remaining · ${sessions} session${sessions === 1 ? "" : "s"} done`}
+              </div>
+            </div>
+            <div className="font-mono text-sm font-bold" style={{ color: theme.accent }}>
+              {dailyPct}%
+            </div>
+          </div>
+
+          {/* Visual progress bar */}
+          <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--ring-track)]">
+            <div
+              className="h-full rounded-full transition-[width] duration-300 ease-out"
+              style={{
+                width: `${dailyPctExact}%`,
+                background: theme.gradient,
+              }}
+            />
+          </div>
+
+          {/* Preset goals + custom hours input */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[2, 4, 6, 8, 10, 12].map((hrs) => {
+              const active = dailyGoalMinutes === hrs * 60;
+              return (
+                <button
+                  key={hrs}
+                  type="button"
+                  onClick={() => onSetDailyGoal(hrs * 60)}
+                  className={`rounded-full border px-3 py-1 text-xs font-mono transition cursor-pointer ${
+                    active
+                      ? "border-[var(--fg)] bg-[var(--fg)] text-[var(--bg)]"
+                      : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                  }`}
+                >
+                  {hrs}h
+                </button>
+              );
+            })}
+            <input
+              key={dailyGoalMinutes}
+              type="number"
+              min={0.25}
+              max={24}
+              step={0.25}
+              defaultValue={goalHoursDefault}
+              onBlur={(e) => {
+                const hrs = Number(e.target.value);
+                if (Number.isFinite(hrs) && hrs > 0) {
+                  onSetDailyGoal(Math.round(hrs * 60));
+                } else {
+                  e.currentTarget.value = String(goalHoursDefault);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  const hrs = Number(e.currentTarget.value);
+                  if (Number.isFinite(hrs) && hrs > 0) {
+                    onSetDailyGoal(Math.round(hrs * 60));
+                  }
+                  e.currentTarget.blur();
+                }
+              }}
+              title="Custom daily target in hours"
+              aria-label="Custom daily target in hours"
+              className="w-16 rounded-full border border-[var(--card-border)] bg-[var(--input-bg)] px-2.5 py-1 text-center font-mono text-xs text-[var(--fg)] outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+
+          {/* Offline / manual time adjustment */}
+          <div className="flex items-center justify-between border-t border-[var(--card-border)] pt-2.5 text-[11px]">
+            <span className="text-[var(--fg-subtle)]">Adjust today&apos;s log:</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onAdjustFocusMinutes(-15)}
+                className="rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-2.5 py-0.5 font-mono text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+              >
+                -15m
+              </button>
+              <button
+                type="button"
+                onClick={() => onAdjustFocusMinutes(15)}
+                className="rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-2.5 py-0.5 font-mono text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+              >
+                +15m
+              </button>
+              <button
+                type="button"
+                onClick={() => onAdjustFocusMinutes(30)}
+                className="rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-2.5 py-0.5 font-mono text-[var(--fg-muted)] hover:text-[var(--fg)] cursor-pointer"
+              >
+                +30m
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Phase selector when Pomodoro mode is enabled */}
       {timer.pomodoroEnabled && (

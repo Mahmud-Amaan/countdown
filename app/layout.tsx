@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Amaan — Precision Countdown & Focus Timer",
+  title: "Epoch — Precision Countdown & Focus Timer",
   description:
     "A beautifully crafted countdown suite with flip clock, minimal, radial, and progress views, recurring events, Zen focus mode, shareable links, .ics export, and a Pomodoro timer.",
 };
