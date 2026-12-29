@@ -118,12 +118,83 @@ export function playChime(style: ChimeStyle = "chime"): void {
 
 // --- Ambient Focus Soundscape Synthesizer (Web Audio API) ---
 let activeSoundscapeStop: (() => void) | null = null;
+let activeAudioEl: HTMLAudioElement | null = null;
+
+export interface DistractionTrack {
+  id: string;
+  name: string;
+  src: string;
+  isCustom?: boolean;
+}
+
+
+
+export interface DistractionTrack {
+  id: string;
+  name: string;
+  src: string;
+  isCustom?: boolean;
+}
+
+export const DEFAULT_DISTRACTION_TRACKS: DistractionTrack[] = [
+  {
+    id: "trk-firefly",
+    name: "keep going!",
+    src: "/musics/firefysong.mp3",
+  },
+  {
+    id: "trk-hyouka",
+    name: "meaningless without ur goal",
+    src: "/musics/Hyouka Op.MP3",
+  },
+  {
+    id: "trk-3idiots",
+    name: "if u dont reach ur goal",
+    src: "/musics/Jaane Nahin Denge Tujhe - Lyrical _ 3 Idiots _ Aamir Khan, Kareena K, Madhavan, Sharman J_Sonu Nigam.mp3",
+  },
+  {
+    id: "trk-endoftheworld",
+    name: "end of u too..",
+    src: "/musics/SIENNA SPIRO - The End Of The World (Lyrics).mp3",
+  },
+  {
+    id: "trk-youvsyou",
+    name: "MOTIVTION!!!",
+    src: "/musics/You vs You..mp3",
+  },
+];
+
+export function stopAudioTrack(): void {
+  if (activeAudioEl) {
+    try {
+      activeAudioEl.pause();
+      activeAudioEl.currentTime = 0;
+    } catch {
+      // ignore
+    }
+    activeAudioEl = null;
+  }
+}
+
+export function playAudioTrack(src: string): void {
+  stopSoundscape();
+  stopAudioTrack();
+  if (typeof window === "undefined") return;
+  const audio = new Audio(src);
+  audio.loop = true;
+  audio.volume = 0.65;
+  void audio.play().catch(() => {
+    // ignore autoplay restriction
+  });
+  activeAudioEl = audio;
+}
 
 export function stopSoundscape(): void {
   if (activeSoundscapeStop) {
     activeSoundscapeStop();
     activeSoundscapeStop = null;
   }
+  stopAudioTrack();
 }
 
 export function startSoundscape(id: SoundscapeId): void {

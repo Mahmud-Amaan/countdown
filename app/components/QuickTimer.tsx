@@ -1,6 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import {
+  DEFAULT_DISTRACTION_TRACKS,
+  playAudioTrack,
+  stopAudioTrack,
+  type DistractionTrack,
+} from "../lib/sound";
 import { THEMES } from "../lib/themes";
 import { formatTimerMs, formatTimerMsNoSeconds } from "../lib/time";
 import type {
@@ -104,6 +110,15 @@ export function QuickTimer({
   const [reflectionRating, setReflectionRating] = useState<ReflectionRating>("focused");
   const [reflectionNote, setReflectionNote] = useState("");
   const [reflectionSaved, setReflectionSaved] = useState(false);
+
+  // Distraction music tracks (public/musics + user-added custom sounds)
+  const [showDistractionAudio, setShowDistractionAudio] = useState(false);
+  const [tracks, setTracks] = useState<DistractionTrack[]>(DEFAULT_DISTRACTION_TRACKS);
+  const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
+  const [newTrackName, setNewTrackName] = useState("");
+  const [newTrackUrl, setNewTrackUrl] = useState("");
+  const [renamingTrackId, setRenamingTrackId] = useState<string | null>(null);
+  const [renamingTrackText, setRenamingTrackText] = useState("");
 
   const theme = THEMES[timer.theme];
   const progress =
@@ -966,9 +981,13 @@ export function QuickTimer({
           <button
             key={s.id}
             type="button"
-            onClick={() => onChangeSoundscape(s.id)}
+            onClick={() => {
+              setPlayingTrackId(null);
+              stopAudioTrack();
+              onChangeSoundscape(s.id);
+            }}
             className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-              soundscape === s.id
+              soundscape === s.id && !playingTrackId
                 ? "border-[var(--accent)] bg-[var(--surface-elevated)] text-[var(--accent)]"
                 : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
             }`}
@@ -976,7 +995,223 @@ export function QuickTimer({
             {s.label}
           </button>
         ))}
+
+        <button
+          type="button"
+          onClick={() => setShowDistractionAudio((v) => !v)}
+          className={`rounded-full border px-3 py-1 text-[11px] font-medium transition cursor-pointer ${
+            showDistractionAudio || playingTrackId
+              ? "border-rose-400/60 bg-rose-500/15 text-rose-300"
+              : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+          }`}
+        >
+          Distractions{playingTrackId ? " · Playing" : ""}
+        </button>
       </div>
+
+      {/* Expandable Distractions Music Panel (public/musics + custom sounds) */}
+      {showDistractionAudio && (
+        <div className="mt-3 w-full max-w-md rounded-2xl border border-[var(--card-border)] bg-[var(--surface-elevated)] p-4 space-y-3 animate-panel-in">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-mono uppercase tracking-[0.18em] text-[var(--fg-muted)]">
+              Distractions ({tracks.length})
+            </span>
+            {playingTrackId && (
+              <button
+                type="button"
+                onClick={() => {
+                  stopAudioTrack();
+                  setPlayingTrackId(null);
+                }}
+                className="text-[10px] font-mono text-rose-400 hover:underline cursor-pointer"
+              >
+                Stop audio
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+            {tracks.map((track) => {
+              const isPlaying = playingTrackId === track.id;
+              const isRenaming = renamingTrackId === track.id;
+              return (
+                <div
+                  key={track.id}
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition ${
+                    isPlaying
+                      ? "border-[var(--accent)] bg-[var(--surface)]"
+                      : "border-[var(--card-border)] bg-[var(--surface)]/60"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isPlaying) {
+                        stopAudioTrack();
+                        setPlayingTrackId(null);
+                      } else {
+                        onChangeSoundscape("none");
+                        playAudioTrack(track.src);
+                        setPlayingTrackId(track.id);
+                      }
+                    }}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-zinc-950 cursor-pointer"
+                    style={{ background: isPlaying ? theme.gradient : "var(--ring-track)" }}
+                    aria-label={isPlaying ? `Pause ${track.name}` : `Play ${track.name}`}
+                  >
+                    {isPlaying ? (
+                      <IconPause width={10} height={10} />
+                    ) : (
+                      <IconPlay width={10} height={10} />
+                    )}
+                  </button>
+
+                  {isRenaming ? (
+                    <input
+                      type="text"
+                      value={renamingTrackText}
+                      autoFocus
+                      maxLength={40}
+                      onChange={(e) => setRenamingTrackText(e.target.value)}
+                      onBlur={() => {
+                        const trimmed = renamingTrackText.trim();
+                        if (trimmed) {
+                          setTracks((prev) =>
+                            prev.map((t) =>
+                              t.id === track.id ? { ...t, name: trimmed } : t
+                            )
+                          );
+                        }
+                        setRenamingTrackId(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          const trimmed = renamingTrackText.trim();
+                          if (trimmed) {
+                            setTracks((prev) =>
+                              prev.map((t) =>
+                                t.id === track.id ? { ...t, name: trimmed } : t
+                              )
+                            );
+                          }
+                          setRenamingTrackId(null);
+                        } else if (e.key === "Escape") {
+                          setRenamingTrackId(null);
+                        }
+                      }}
+                      className="flex-1 rounded border border-[var(--accent)] bg-[var(--input-bg)] px-2 py-0.5 text-xs text-[var(--fg)] outline-none"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenamingTrackId(track.id);
+                        setRenamingTrackText(track.name);
+                      }}
+                      title="Click to rename"
+                      className="flex-1 truncate text-left text-[var(--fg)] hover:text-[var(--accent)] cursor-pointer"
+                    >
+                      {track.name}
+                    </button>
+                  )}
+
+                  {track.isCustom && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isPlaying) {
+                          stopAudioTrack();
+                          setPlayingTrackId(null);
+                        }
+                        setTracks((prev) => prev.filter((t) => t.id !== track.id));
+                      }}
+                      className="text-[10px] text-[var(--fg-subtle)] hover:text-rose-400 cursor-pointer"
+                      aria-label="Remove sound"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Add custom sound (local file or URL) */}
+          <div className="border-t border-[var(--card-border)] pt-3 space-y-2">
+            <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--fg-subtle)]">
+              Add Your Own Sound
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={newTrackName}
+                onChange={(e) => setNewTrackName(e.target.value)}
+                placeholder="Custom name..."
+                maxLength={40}
+                className="flex-1 min-w-[110px] rounded-lg border border-[var(--card-border)] bg-[var(--input-bg)] px-2.5 py-1.5 text-xs text-[var(--fg)] outline-none focus:border-[var(--accent)]"
+              />
+              <label className="inline-flex items-center justify-center rounded-lg border border-[var(--card-border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--fg)] hover:border-[var(--accent)] cursor-pointer">
+                Upload File
+                <input
+                  type="file"
+                  accept="audio/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const src = URL.createObjectURL(file);
+                    const name =
+                      newTrackName.trim() ||
+                      file.name.replace(/\.[^/.]+$/, "");
+                    setTracks((prev) => [
+                      ...prev,
+                      {
+                        id: `custom-${Date.now()}`,
+                        name,
+                        src,
+                        isCustom: true,
+                      },
+                    ]);
+                    setNewTrackName("");
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="url"
+                value={newTrackUrl}
+                onChange={(e) => setNewTrackUrl(e.target.value)}
+                placeholder="Or paste audio URL (https://...)"
+                className="flex-1 rounded-lg border border-[var(--card-border)] bg-[var(--input-bg)] px-2.5 py-1.5 text-xs text-[var(--fg)] outline-none focus:border-[var(--accent)]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const url = newTrackUrl.trim();
+                  if (!url) return;
+                  setTracks((prev) => [
+                    ...prev,
+                    {
+                      id: `custom-${Date.now()}`,
+                      name: newTrackName.trim() || "Custom Sound",
+                      src: url,
+                      isCustom: true,
+                    },
+                  ]);
+                  setNewTrackName("");
+                  setNewTrackUrl("");
+                }}
+                className="rounded-lg px-3 py-1.5 text-xs font-semibold text-zinc-950 cursor-pointer"
+                style={{ background: theme.gradient }}
+              >
+                Add
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Presets */}
       <div className="mt-7 flex flex-wrap items-center justify-center gap-2 max-w-lg">
