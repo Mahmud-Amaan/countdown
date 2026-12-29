@@ -61,6 +61,8 @@ export interface TimerLap {
   remainingMs: number;
   elapsedMs: number;
   timestamp: number;
+  /** Time since previous lap/checkpoint */
+  timeSinceLastCheckpoint?: number;
 }
 
 export type DistractionTrigger = "phone" | "thoughts" | "environment" | "fatigue" | "social" | "other";
@@ -93,7 +95,7 @@ export interface StudyModel {
   isCustom?: boolean;
 }
 
-export type SoundscapeId = "none" | "brown" | "rain" | "binaural";
+export type SoundscapeId = "none" | "brown" | "rain" | "binaural" | "forest" | "ocean" | "fireplace" | "cafe";
 
 export type ReflectionRating = "flow" | "focused" | "distracted";
 
@@ -104,6 +106,31 @@ export interface SessionReflection {
   rating: ReflectionRating;
   note?: string;
   timestamp: number;
+}
+
+export interface DailyNote {
+  id: string;
+  date: string; // YYYY-MM-DD
+  todayNote: string;
+  yesterdayNote: string;
+  timestamp: number;
+}
+
+export interface TimerHistoryEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  label: string;
+  durationMs: number;
+  completedSessions: number;
+  totalFocusMinutes: number;
+  timestamp: number;
+}
+
+export interface DailyStudyRecord {
+  date: string; // YYYY-MM-DD
+  targetMinutes: number;
+  completedMinutes: number;
+  sessions: number;
 }
 
 export interface QuickTimerState {
@@ -125,11 +152,26 @@ export interface QuickTimerState {
   completedSessions?: number;
   totalFocusMinutes?: number;
   dailyGoalMinutes?: number;
+  dailyHistory?: DailyStudyRecord[];
   streakDays?: number;
   lastStreakDate?: string;
   /** Last date (YYYY-MM-DD) for daily stats rollover */
   statsDate?: string;
   laps?: TimerLap[];
+  /** Checkpoint intervals - time between checkpoints */
+  checkpoints?: Checkpoint[];
+  /** Hide seconds in checkpoint display */
+  hideCheckpointSeconds?: boolean;
+}
+
+export interface Checkpoint {
+  id: string;
+  name?: string;
+  timestamp: number;
+  elapsedMs: number;
+  remainingMs: number;
+  /** Time since previous checkpoint */
+  timeSinceLastCheckpoint?: number;
 }
 
 export interface TimeBreakdown {

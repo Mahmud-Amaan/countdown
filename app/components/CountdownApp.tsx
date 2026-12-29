@@ -19,6 +19,7 @@ import type {
   AppMode,
   ChimeStyle,
   CountdownEvent,
+  DailyNote,
   DisplayStyle,
   DistractionEntry,
   DistractionTrigger,
@@ -29,6 +30,7 @@ import type {
   SoundscapeId,
   StudyModel,
   ThemeId,
+  TimerHistoryEntry,
   UnitMode,
 } from "../lib/types";
 import { ClockDisplay } from "./ClockDisplay";
@@ -56,6 +58,9 @@ import { QuickTimer } from "./QuickTimer";
 import { SettingsModal } from "./SettingsModal";
 import { SosModal } from "./SosModal";
 import { StudyToolkitModal } from "./StudyToolkitModal";
+import { DailyNotesModal } from "./DailyNotesModal";
+import { HistoryModal } from "./HistoryModal";
+import { ResumeTimerModal } from "./ResumeTimerModal";
 
 const STORAGE_KEYS = {
   events: "epoch.events.v1",
@@ -69,6 +74,8 @@ const STORAGE_KEYS = {
   motivations: "epoch.motivations.v1",
   customModels: "epoch.customModels.v1",
   reflections: "epoch.reflections.v1",
+  dailyNotes: "epoch.dailyNotes.v1",
+  timerHistory: "epoch.timerHistory.v1",
 };
 
 const DISPLAY_STYLES: { id: DisplayStyle; label: string; key: string }[] = [
@@ -168,13 +175,27 @@ export function CountdownApp() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sosOpen, setSosOpen] = useState(false);
   const [toolkitOpen, setToolkitOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [pendingResumeTimer, setPendingResumeTimer] = useState<QuickTimerState | null>(null);
   const [toolkitTab, setToolkitTab] = useState<"models" | "distractions" | "motivations">("models");
   const [customModels, setCustomModels] = useState<StudyModel[]>([]);
   const [distractions, setDistractions] = useState<DistractionEntry[]>([]);
   const [customMotivations, setCustomMotivations] = useState<string[]>([]);
   const [soundscape, setSoundscape] = useState<SoundscapeId>("none");
   const [reflections, setReflections] = useState<SessionReflection[]>([]);
+  const [dailyNotes, setDailyNotes] = useState<DailyNote[]>([]);
+  const [timerHistory, setTimerHistory] = useState<TimerHistoryEntry[]>([]);
   const [confettiTrigger, setConfettiTrigger] = useState(0);
+  const [celebrationReason, setCelebrationReason] = useState<string | null>(null);
+
+  // Reset celebration reason after confetti animation (5.2s)
+  useEffect(() => {
+    if (celebrationReason) {
+      const timeout = setTimeout(() => setCelebrationReason(null), 5200);
+      return () => clearTimeout(timeout);
+    }
+  }, [celebrationReason]);
   const [toast, setToast] = useState<string | null>(null);
   const [miniPlayerOpen, setMiniPlayerOpen] = useState(false);
   const [pipContainer, setPipContainer] = useState<HTMLElement | null>(null);
@@ -298,16 +319,43 @@ export function CountdownApp() {
                   (parsedPhases?.length ?? 1) - 1
                 )
               : undefined;
-            setTimer({
+            const prevGoal = parsedTimer.dailyGoalMinutes ?? 480;
+            const prevCompleted = Math.round(parsedTimer.totalFocusMinutes ?? 0);
+            const prevSessions = parsedTimer.completedSessions ?? 0;
+            let seededHistory = Array.isArray(parsedTimer.dailyHistory)
+              ? [...parsedTimer.dailyHistory]
+              : [];
+            if (rollover && parsedTimer.statsDate && prevCompleted > 0) {
+              const already = seededHistory.some((r) => r.date === parsedTimer.statsDate);
+              if (!already) {
+                seededHistory = [
+                  {
+                    date: parsedTimer.statsDate,
+                    targetMinutes: prevGoal,
+                    completedMinutes: prevCompleted,
+                    sessions: prevSessions,
+                  },
+                  ...seededHistory,
+                ].slice(0, 60);
+              }
+            }
+            const processedTimer = {
               ...DEFAULT_TIMER,
               ...parsedTimer,
-              completedSessions: rollover ? 0 : parsedTimer.completedSessions ?? 0,
-              totalFocusMinutes: rollover ? 0 : parsedTimer.totalFocusMinutes ?? 0,
+              completedSessions: rollover ? 0 : prevSessions,
+              totalFocusMinutes: rollover ? 0 : prevCompleted,
+              dailyGoalMinutes: prevGoal,
+              dailyHistory: seededHistory,
               statsDate: todayKey,
               laps: Array.isArray(parsedTimer.laps) ? parsedTimer.laps : [],
               phases: keepPhases ? parsedPhases : undefined,
               activePhaseIndex,
-            });
+            };
+            // Check if timer was running when closed - offer to resume
+            if (processedTimer.status === "running" && processedTimer.endTimeMs !== null) {
+              setPendingResumeTimer(processedTimer);
+            }
+            setTimer(processedTimer);
           }
         } else {
           setTimer({ ...DEFAULT_TIMER, statsDate: todayKey });
@@ -351,6 +399,26 @@ export function CountdownApp() {
         if (rawRefl) {
           const parsedRefl = JSON.parse(rawRefl);
           if (Array.isArray(parsedRefl)) setReflections(parsedRefl);
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
+        const rawNotes = localStorage.getItem(STORAGE_KEYS.dailyNotes);
+        if (rawNotes) {
+          const parsedNotes = JSON.parse(rawNotes);
+          if (Array.isArray(parsedNotes)) setDailyNotes(parsedNotes);
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
+        const rawHistory = localStorage.getItem(STORAGE_KEYS.timerHistory);
+        if (rawHistory) {
+          const parsedHistory = JSON.parse(rawHistory);
+          if (Array.isArray(parsedHistory)) setTimerHistory(parsedHistory);
         }
       } catch {
         // ignore
@@ -418,6 +486,16 @@ export function CountdownApp() {
     if (!mounted) return;
     localStorage.setItem(STORAGE_KEYS.reflections, JSON.stringify(reflections));
   }, [reflections, mounted]);
+
+  useEffect(() => {
+    if (!mounted) return;
+    localStorage.setItem(STORAGE_KEYS.dailyNotes, JSON.stringify(dailyNotes));
+  }, [dailyNotes, mounted]);
+
+  useEffect(() => {
+    if (!mounted) return;
+    localStorage.setItem(STORAGE_KEYS.timerHistory, JSON.stringify(timerHistory));
+  }, [timerHistory, mounted]);
 
   useEffect(() => {
     return () => stopSoundscape();
@@ -504,6 +582,7 @@ export function CountdownApp() {
         eventsRef.current = updated;
         setEvents(updated);
         if (celebrateTitle) {
+          setCelebrationReason(`countdown_arrival:${celebrateTitle}`);
           setConfettiTrigger((c) => c + 1);
           playChime(chimeRef.current);
           showToast(`"${celebrateTitle}" has arrived!`);
@@ -542,8 +621,24 @@ export function CountdownApp() {
 
         if (shouldCountAsFocus) {
           completedSessions += 1;
-          totalFocusMinutes += currentTimer.durationMs / 60_000;
+          totalFocusMinutes = Math.round(
+            totalFocusMinutes + currentTimer.durationMs / 60_000
+          );
         }
+
+        const goalMins = currentTimer.dailyGoalMinutes ?? 480;
+        const existingHist = currentTimer.dailyHistory ?? [];
+        const todayRec = {
+          date: todayKey,
+          targetMinutes: goalMins,
+          completedMinutes: Math.round(totalFocusMinutes),
+          sessions: completedSessions,
+        };
+        const histIdx = existingHist.findIndex((r) => r.date === todayKey);
+        const nextDailyHistory =
+          histIdx >= 0
+            ? existingHist.map((r, i) => (i === histIdx ? todayRec : r))
+            : [todayRec, ...existingHist].slice(0, 60);
 
         if (currentTimer.phases && currentTimer.phases.length > 0) {
           const currentIdx = currentTimer.activePhaseIndex ?? 0;
@@ -561,6 +656,7 @@ export function CountdownApp() {
               activePhaseIndex: nextIdx,
               completedSessions,
               totalFocusMinutes,
+              dailyHistory: nextDailyHistory,
               statsDate: todayKey,
               laps: [],
             };
@@ -576,12 +672,14 @@ export function CountdownApp() {
               status: "completed",
               completedSessions,
               totalFocusMinutes,
+              dailyHistory: nextDailyHistory,
               statsDate: todayKey,
               phases: undefined,
               activePhaseIndex: undefined,
             };
             timerRef.current = finished;
             setTimer(finished);
+            setCelebrationReason("sequence_complete");
             setConfettiTrigger((c) => c + 1);
             playChime(chimeRef.current);
             showToast("Session sequence complete! Evaluate & reward yourself.");
@@ -613,6 +711,7 @@ export function CountdownApp() {
           };
           timerRef.current = transitioned;
           setTimer(transitioned);
+          setCelebrationReason("pomodoro_transition");
           setConfettiTrigger((c) => c + 1);
           if (currentPhase === "focus") {
             playChime(chimeRef.current);
@@ -636,9 +735,41 @@ export function CountdownApp() {
           };
           timerRef.current = finished;
           setTimer(finished);
+          setCelebrationReason("timer_complete");
           setConfettiTrigger((c) => c + 1);
           playChime(chimeRef.current);
           showToast(`${currentTimer.label} complete!`);
+
+          // Auto-checkpoint at timer end
+          const autoCheckpoint = {
+            id: `cp-${crypto.randomUUID().slice(0, 8)}`,
+            name: "Timer End",
+            timestamp: Date.now(),
+            elapsedMs: currentTimer.durationMs,
+            remainingMs: 0,
+            timeSinceLastCheckpoint: currentTimer.laps && currentTimer.laps.length > 0
+              ? Date.now() - currentTimer.laps[0].timestamp
+              : currentTimer.durationMs,
+          };
+          const updatedLaps = [autoCheckpoint, ...(currentTimer.laps ?? [])];
+          const finishedWithCheckpoint = {
+            ...finished,
+            laps: updatedLaps,
+          };
+          timerRef.current = finishedWithCheckpoint;
+          setTimer(finishedWithCheckpoint);
+
+          // Record to history
+          const historyEntry: TimerHistoryEntry = {
+            id: `hist-${crypto.randomUUID().slice(0, 8)}`,
+            date: todayKey,
+            label: currentTimer.label,
+            durationMs: currentTimer.durationMs,
+            completedSessions,
+            totalFocusMinutes,
+            timestamp: Date.now(),
+          };
+          setTimerHistory((prev) => [historyEntry, ...prev].slice(0, 365));
         }
 
         if (
@@ -735,6 +866,17 @@ export function CountdownApp() {
         laps: [],
       };
     });
+  }, []);
+
+  const handleResumeTimer = useCallback(() => {
+    setPendingResumeTimer(null);
+    // Timer is already set to running state, just close the modal
+  }, []);
+
+  const handleStartNewTimer = useCallback(() => {
+    setPendingResumeTimer(null);
+    // Reset timer to default state
+    setTimer({ ...DEFAULT_TIMER, statsDate: getTodayKey() });
   }, []);
 
   const handleTimerPreset = useCallback((minutes: number, label: string) => {
@@ -855,12 +997,15 @@ export function CountdownApp() {
       const now = Date.now();
       const rem = Math.max(0, prev.endTimeMs - now);
       const elapsed = Math.max(0, prev.durationMs - rem);
+      const lastLap = prev.laps && prev.laps.length > 0 ? prev.laps[0] : null;
+      const timeSinceLast = lastLap ? now - lastLap.timestamp : elapsed;
       const nextLap = {
         id: `lap-${crypto.randomUUID().slice(0, 8)}`,
         name: name || undefined,
         remainingMs: rem,
         elapsedMs: elapsed,
         timestamp: now,
+        timeSinceLastCheckpoint: timeSinceLast,
       };
       return { ...prev, laps: [nextLap, ...(prev.laps ?? [])].slice(0, 20) };
     });
@@ -873,6 +1018,17 @@ export function CountdownApp() {
         lap.id === id ? { ...lap, name: name || undefined } : lap
       ),
     }));
+  }, []);
+
+  const handleDeleteLap = useCallback((id: string) => {
+    setTimer((prev) => ({
+      ...prev,
+      laps: (prev.laps ?? []).filter((lap) => lap.id !== id),
+    }));
+  }, []);
+
+  const handleToggleHideSeconds = useCallback((hide: boolean) => {
+    setTimer((prev) => ({ ...prev, hideCheckpointSeconds: hide }));
   }, []);
 
   const handleStartMicroTimer = useCallback(
@@ -990,25 +1146,74 @@ export function CountdownApp() {
     startSoundscape(id);
   }, []);
 
+  const upsertTodayHistory = useCallback(
+    (
+      prev: QuickTimerState,
+      dateKey: string,
+      completedMinutes: number,
+      targetMinutes: number,
+      sessions: number
+    ) => {
+      const existing = prev.dailyHistory ?? [];
+      const roundedCompleted = Math.max(0, Math.round(completedMinutes));
+      const record = {
+        date: dateKey,
+        targetMinutes,
+        completedMinutes: roundedCompleted,
+        sessions,
+      };
+      const idx = existing.findIndex((r) => r.date === dateKey);
+      if (idx >= 0) {
+        const copy = [...existing];
+        copy[idx] = record;
+        return copy;
+      }
+      return [record, ...existing].slice(0, 60);
+    },
+    []
+  );
+
   const handleSetDailyGoal = useCallback(
     (minutes: number) => {
       const clamped = Math.max(15, Math.min(1440, minutes));
-      setTimer((prev) => ({ ...prev, dailyGoalMinutes: clamped }));
+      const todayKey = getTodayKey();
+      setTimer((prev) => {
+        const completed = Math.round(prev.totalFocusMinutes ?? 0);
+        const sessions = prev.completedSessions ?? 0;
+        return {
+          ...prev,
+          dailyGoalMinutes: clamped,
+          dailyHistory: upsertTodayHistory(prev, todayKey, completed, clamped, sessions),
+        };
+      });
       const h = Math.floor(clamped / 60);
       const m = clamped % 60;
       const label = h === 0 ? `${m}m` : m === 0 ? `${h}h` : `${h}h ${m}m`;
       showToast(`Daily study target: ${label}`);
     },
-    [showToast]
+    [showToast, upsertTodayHistory]
   );
 
-  const handleAdjustFocusMinutes = useCallback((deltaMinutes: number) => {
-    setTimer((prev) => ({
-      ...prev,
-      totalFocusMinutes: Math.max(0, (prev.totalFocusMinutes ?? 0) + deltaMinutes),
-      statsDate: getTodayKey(),
-    }));
-  }, []);
+  const handleAdjustFocusMinutes = useCallback(
+    (deltaMinutes: number) => {
+      const todayKey = getTodayKey();
+      setTimer((prev) => {
+        const nextMinutes = Math.max(
+          0,
+          Math.round((prev.totalFocusMinutes ?? 0) + deltaMinutes)
+        );
+        const goal = prev.dailyGoalMinutes ?? 480;
+        const sessions = prev.completedSessions ?? 0;
+        return {
+          ...prev,
+          totalFocusMinutes: nextMinutes,
+          statsDate: todayKey,
+          dailyHistory: upsertTodayHistory(prev, todayKey, nextMinutes, goal, sessions),
+        };
+      });
+    },
+    [upsertTodayHistory]
+  );
 
   const handleSaveReflection = useCallback(
     (rating: ReflectionRating, note: string) => {
@@ -1065,6 +1270,31 @@ export function CountdownApp() {
     },
     [showToast]
   );
+
+  const handleSaveDailyNote = useCallback(
+    (todayNote: string, yesterdayNote: string) => {
+      const todayKey = getTodayKey();
+      const entry: DailyNote = {
+        id: `note-${crypto.randomUUID().slice(0, 8)}`,
+        date: todayKey,
+        todayNote: todayNote.trim(),
+        yesterdayNote: yesterdayNote.trim(),
+        timestamp: Date.now(),
+      };
+      setDailyNotes((prev) => {
+        const filtered = prev.filter((n) => n.date !== todayKey);
+        return [entry, ...filtered].slice(0, 365);
+      });
+      showToast("Daily notes saved");
+    },
+    [showToast]
+  );
+
+  const handleRenameHistoryEntry = useCallback((id: string, newLabel: string) => {
+    setTimerHistory((prev) =>
+      prev.map((entry) => (entry.id === id ? { ...entry, label: newLabel } : entry))
+    );
+  }, []);
 
   const handleChangeTheme = useCallback(
     (themeId: ThemeId) => {
@@ -1163,7 +1393,7 @@ export function CountdownApp() {
   }, [showToast]);
 
   const handleCycleSoundscape = useCallback(() => {
-    const order: SoundscapeId[] = ["none", "brown", "rain", "binaural"];
+    const order: SoundscapeId[] = ["none", "brown", "rain", "binaural", "forest", "ocean", "fireplace", "cafe"];
     const next = order[(order.indexOf(soundscape) + 1) % order.length];
     handleChangeSoundscape(next);
   }, [soundscape, handleChangeSoundscape]);
@@ -1365,8 +1595,10 @@ export function CountdownApp() {
         }}
       />
 
-      {/* Confetti overlay */}
-      <Confetti trigger={confettiTrigger} accentColor={activeTheme.accent} />
+      {/* Confetti overlay - only for specific celebrations */}
+      {celebrationReason && (
+        <Confetti trigger={confettiTrigger} accentColor={activeTheme.accent} />
+      )}
 
       <div
         className={`relative z-10 mx-auto w-full transition-all duration-300 ${zenMode
@@ -1721,6 +1953,8 @@ export function CountdownApp() {
                 onSelectPhase={handleSelectPhase}
                 onRecordLap={handleRecordLap}
                 onRenameLap={handleRenameLap}
+                onDeleteLap={handleDeleteLap}
+                onToggleHideSeconds={handleToggleHideSeconds}
                 onUpdateObjective={handleUpdateObjective}
                 onNextSequencePhase={handleNextSequencePhase}
                 onOpenModels={() => {
@@ -1728,6 +1962,8 @@ export function CountdownApp() {
                   setToolkitOpen(true);
                 }}
                 onOpenSos={() => setSosOpen(true)}
+                onOpenNotes={() => setNotesOpen(true)}
+                onOpenHistory={() => setHistoryOpen(true)}
                 soundscape={soundscape}
                 onChangeSoundscape={handleChangeSoundscape}
                 onSetDailyGoal={handleSetDailyGoal}
@@ -1834,6 +2070,37 @@ export function CountdownApp() {
         onClearDistractions={handleClearDistractions}
         customMotivations={customMotivations}
         onAddMotivation={handleAddMotivation}
+      />
+
+      {/* Daily Notes Modal */}
+      <DailyNotesModal
+        open={notesOpen}
+        onClose={() => setNotesOpen(false)}
+        dailyNotes={dailyNotes}
+        onSave={handleSaveDailyNote}
+        accentColor={activeTheme.accent}
+        gradient={activeTheme.gradient}
+      />
+
+      {/* Timer History Modal */}
+      <HistoryModal
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        timerHistory={timerHistory}
+        onRename={handleRenameHistoryEntry}
+        accentColor={activeTheme.accent}
+        gradient={activeTheme.gradient}
+      />
+
+      {/* Resume Timer Modal */}
+      <ResumeTimerModal
+        open={!!pendingResumeTimer}
+        timer={pendingResumeTimer}
+        onResume={handleResumeTimer}
+        onStartNew={handleStartNewTimer}
+        onClose={() => setPendingResumeTimer(null)}
+        accentColor={activeTheme.accent}
+        gradient={activeTheme.gradient}
       />
 
       {/* Reactive Mini Player (Document PiP portal when open) */}

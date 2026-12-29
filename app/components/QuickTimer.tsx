@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { THEMES } from "../lib/themes";
-import { formatTimerMs } from "../lib/time";
+import { formatTimerMs, formatTimerMsNoSeconds } from "../lib/time";
 import type {
   PomodoroPhase,
   QuickTimerState,
@@ -10,8 +10,10 @@ import type {
   SoundscapeId,
 } from "../lib/types";
 import {
+  IconActivity,
   IconBook,
   IconChevronRight,
+  IconFileText,
   IconFlag,
   IconFlame,
   IconLifeBuoy,
@@ -20,6 +22,7 @@ import {
   IconPlus,
   IconRotateCcw,
 } from "./Icons";
+import { SpacedRepetition } from "./SpacedRepetition";
 
 interface QuickTimerProps {
   timer: QuickTimerState;
@@ -37,6 +40,10 @@ interface QuickTimerProps {
   onNextSequencePhase: () => void;
   onOpenModels: () => void;
   onOpenSos: () => void;
+  onOpenNotes: () => void;
+  onOpenHistory: () => void;
+  onDeleteLap: (id: string) => void;
+  onToggleHideSeconds?: (hide: boolean) => void;
   soundscape: SoundscapeId;
   onChangeSoundscape: (id: SoundscapeId) => void;
   onSetDailyGoal: (minutes: number) => void;
@@ -75,6 +82,10 @@ export function QuickTimer({
   onNextSequencePhase,
   onOpenModels,
   onOpenSos,
+  onOpenNotes,
+  onOpenHistory,
+  onDeleteLap,
+  onToggleHideSeconds,
   soundscape,
   onChangeSoundscape,
   onSetDailyGoal,
@@ -118,19 +129,24 @@ export function QuickTimer({
     (timer.status === "running" || timer.status === "paused") && isFocusPhase
       ? Math.max(0, timer.durationMs - remainingMs) / 60_000
       : 0;
-  const focusMinutes = (timer.totalFocusMinutes ?? 0) + liveElapsedMinutes;
+  const focusMinutes = Math.round((timer.totalFocusMinutes ?? 0) + liveElapsedMinutes);
   const dailyGoalMinutes = Math.max(15, timer.dailyGoalMinutes ?? 480);
   const dailyPctExact = Math.min(100, (focusMinutes / dailyGoalMinutes) * 100);
   const dailyPct = Math.round(dailyPctExact);
   const remainingGoalMinutes = Math.max(0, dailyGoalMinutes - focusMinutes);
   const formatHm = (mins: number) => {
-    const total = Math.max(0, Math.floor(mins));
+    const total = Math.max(0, Math.round(mins));
     const h = Math.floor(total / 60);
     const m = total % 60;
     if (h === 0) return `${m}m`;
     if (m === 0) return `${h}h`;
     return `${h}h ${m}m`;
   };
+  const formatHoursDecimal = (mins: number) => {
+    const hrs = Math.round((mins / 60) * 10) / 10;
+    return `${hrs}h`;
+  };
+  const dailyHistory = timer.dailyHistory ?? [];
   const goalHoursDefault = Number((dailyGoalMinutes / 60).toFixed(2));
   const streakDays = timer.streakDays ?? 0;
   const pomodoroRound = timer.pomodoroRound ?? 1;
@@ -244,6 +260,26 @@ export function QuickTimer({
           <IconLifeBuoy width={13} height={13} />
           <span>SOS</span>
         </button>
+
+        <button
+          type="button"
+          onClick={onOpenNotes}
+          title="Daily Notes — Track your progress"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-[var(--accent)] transition cursor-pointer"
+        >
+          <IconFileText width={13} height={13} />
+          <span>Notes</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenHistory}
+          title="Timer History — View past sessions"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--card-border)] bg-[var(--surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-[var(--accent)] transition cursor-pointer"
+        >
+          <IconActivity width={13} height={13} />
+          <span>History</span>
+        </button>
       </div>
 
       {/* Expandable Daily Study Target panel */}
@@ -265,18 +301,19 @@ export function QuickTimer({
             </div>
           </div>
 
-          {/* Visual progress bar */}
-          <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--ring-track)]">
+          {/* Visual progress bar with gradient */}
+          <div className="h-3 w-full overflow-hidden rounded-full bg-[var(--ring-track)]">
             <div
-              className="h-full rounded-full transition-[width] duration-300 ease-out"
+              className="h-full rounded-full transition-[width] duration-500 ease-out"
               style={{
                 width: `${dailyPctExact}%`,
                 background: theme.gradient,
+                boxShadow: `0 0 10px ${theme.glow}`,
               }}
             />
           </div>
 
-          {/* Preset goals + custom hours input */}
+          {/* Quick preset chips */}
           <div className="flex flex-wrap items-center gap-1.5">
             {[2, 4, 6, 8, 10, 12].map((hrs) => {
               const active = dailyGoalMinutes === hrs * 60;
@@ -285,16 +322,21 @@ export function QuickTimer({
                   key={hrs}
                   type="button"
                   onClick={() => onSetDailyGoal(hrs * 60)}
-                  className={`rounded-full border px-3 py-1 text-xs font-mono transition cursor-pointer ${
+                  className={`rounded-full border px-3 py-1.5 text-xs font-mono transition cursor-pointer ${
                     active
-                      ? "border-[var(--fg)] bg-[var(--fg)] text-[var(--bg)]"
-                      : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                      ? "border-[var(--fg)] bg-[var(--fg)] text-[var(--bg)] shadow-sm"
+                      : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-[var(--accent)]"
                   }`}
                 >
                   {hrs}h
                 </button>
               );
             })}
+          </div>
+
+          {/* Custom hours input */}
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-mono text-[var(--fg-subtle)]">Custom:</span>
             <input
               key={dailyGoalMinutes}
               type="number"
@@ -322,8 +364,29 @@ export function QuickTimer({
               }}
               title="Custom daily target in hours"
               aria-label="Custom daily target in hours"
-              className="w-16 rounded-full border border-[var(--card-border)] bg-[var(--input-bg)] px-2.5 py-1 text-center font-mono text-xs text-[var(--fg)] outline-none focus:border-[var(--accent)]"
+              className="w-20 rounded-lg border border-[var(--card-border)] bg-[var(--input-bg)] px-2.5 py-1 text-center font-mono text-xs text-[var(--fg)] outline-none focus:border-[var(--accent)]"
             />
+            <span className="text-[10px] font-mono text-[var(--fg-subtle)]">hours</span>
+            <span className="text-[10px] font-mono text-[var(--fg-subtle)] opacity-50">·</span>
+            <input
+              key={`min-${dailyGoalMinutes}`}
+              type="number"
+              min={0}
+              max={59}
+              step={5}
+              defaultValue={dailyGoalMinutes % 60}
+              onBlur={(e) => {
+                const mins = Number(e.target.value);
+                if (Number.isFinite(mins) && mins >= 0) {
+                  const hours = Math.floor(dailyGoalMinutes / 60);
+                  onSetDailyGoal(hours * 60 + Math.round(mins));
+                }
+              }}
+              title="Custom minutes"
+              aria-label="Custom minutes"
+              className="w-16 rounded-lg border border-[var(--card-border)] bg-[var(--input-bg)] px-2.5 py-1 text-center font-mono text-xs text-[var(--fg)] outline-none focus:border-[var(--accent)]"
+            />
+            <span className="text-[10px] font-mono text-[var(--fg-subtle)]">mins</span>
           </div>
 
           {/* Offline / manual time adjustment */}
@@ -353,6 +416,63 @@ export function QuickTimer({
               </button>
             </div>
           </div>
+
+          {/* Daily Study Target History Log (Date / Target / Completed) */}
+          {dailyHistory.length > 0 && (
+            <div className="border-t border-[var(--card-border)] pt-3 space-y-2">
+              <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--fg-subtle)]">
+                Daily Target History
+              </div>
+              <div className="max-h-40 overflow-y-auto space-y-1.5 pr-0.5">
+                {dailyHistory.slice(0, 14).map((rec) => {
+                  const pct =
+                    rec.targetMinutes > 0
+                      ? Math.min(
+                          100,
+                          Math.round((rec.completedMinutes / rec.targetMinutes) * 100)
+                        )
+                      : 0;
+                  const dateLabel = new Date(`${rec.date}T12:00:00`).toLocaleDateString(
+                    undefined,
+                    { month: "short", day: "numeric" }
+                  );
+                  return (
+                    <div
+                      key={rec.date}
+                      className="rounded-xl border border-[var(--card-border)] bg-[var(--surface)] px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-medium text-[var(--fg)]">
+                          {dateLabel}
+                        </span>
+                        <div className="flex items-center gap-2 font-mono text-[11px]">
+                          <span className="text-[var(--fg-muted)]">
+                            Target: {formatHoursDecimal(rec.targetMinutes)}
+                          </span>
+                          <span className="opacity-40">·</span>
+                          <span style={{ color: theme.accent }}>
+                            Completed: {formatHoursDecimal(rec.completedMinutes)}
+                          </span>
+                          <span className="text-[10px] text-[var(--fg-subtle)]">
+                            ({pct}%)
+                          </span>
+                        </div>
+                      </div>
+                      <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[var(--ring-track)]">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${pct}%`,
+                            background: theme.gradient,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -458,9 +578,9 @@ export function QuickTimer({
         </div>
       )}
 
-      {/* Circular progress dial */}
-      <div className="relative flex h-[248px] w-[248px] sm:h-[300px] sm:w-[300px] items-center justify-center">
-        <svg viewBox={`0 0 ${size} ${size}`} className="h-full w-full -rotate-90">
+      {/* Circular progress dial with visual checkpoint tick markers */}
+      <div className="relative flex h-[256px] w-[256px] sm:h-[310px] sm:w-[310px] items-center justify-center my-2">
+        <svg viewBox={`0 0 ${size} ${size}`} className="h-full w-full -rotate-90 overflow-visible">
           <defs>
             <linearGradient id="quick-timer-grad" x1="0%" y1="0%" x2="100%" y2="100%">
               <stop offset="0%" stopColor={theme.accent} />
@@ -488,6 +608,61 @@ export function QuickTimer({
             className="transition-[stroke-dashoffset] duration-150 linear"
             style={{ filter: `drop-shadow(0 0 10px ${theme.glow})` }}
           />
+
+          {/* Checkpoint tick marks & labels (C-1, C-2, C-3) directly on the ring */}
+          {timer.durationMs > 0 &&
+            laps.map((lap, idx) => {
+              const cpNumber = laps.length - idx;
+              const frac = Math.min(1, Math.max(0, lap.elapsedMs / timer.durationMs));
+              const rad = frac * 2 * Math.PI;
+              const cx = size / 2;
+              const cy = size / 2;
+              const innerR = radius - 8;
+              const outerR = radius + 8;
+              const x1 = cx + Math.cos(rad) * innerR;
+              const y1 = cy + Math.sin(rad) * innerR;
+              const x2 = cx + Math.cos(rad) * outerR;
+              const y2 = cy + Math.sin(rad) * outerR;
+
+              return (
+                <g key={lap.id}>
+                  <line
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    stroke={theme.accent}
+                    strokeWidth={2.5}
+                    strokeLinecap="round"
+                  />
+                  <circle
+                    cx={cx + Math.cos(rad) * radius}
+                    cy={cy + Math.sin(rad) * radius}
+                    r={3.5}
+                    fill="#ffffff"
+                    stroke={theme.accent}
+                    strokeWidth={1.5}
+                  />
+                  <g
+                    transform={`translate(${cx + Math.cos(rad) * (radius + 22)}, ${
+                      cy + Math.sin(rad) * (radius + 22)
+                    }) rotate(90)`}
+                  >
+                    <text
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fill="var(--fg-muted)"
+                      fontSize="10"
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                    >
+                      {lap.name
+                        ? lap.name.slice(0, 8)
+                        : `C-${cpNumber} · ${Math.max(1, Math.round(lap.elapsedMs / 60_000))}m`}
+                    </text>
+                  </g>
+                </g>
+              );
+            })}
         </svg>
 
         <div className="absolute inset-0 flex flex-col items-center justify-center">
@@ -496,7 +671,10 @@ export function QuickTimer({
               isFinalTen ? "animate-precision-pulse" : ""
             }`}
           >
-            {formatTimerMs(remainingMs)}
+            {timer.hideCheckpointSeconds && timer.status === "running"
+              ? formatTimerMsNoSeconds(remainingMs)
+              : formatTimerMs(remainingMs)
+            }
           </div>
           <div
             className="mt-2 text-xs font-medium uppercase tracking-[0.22em]"
@@ -520,6 +698,23 @@ export function QuickTimer({
           <div className="mt-1 text-[10px] font-mono text-[var(--fg-subtle)]">
             {Math.round(progress * 100)}% elapsed
           </div>
+          {/* Dynamic progress indicator */}
+          {timer.status === "running" && (
+            <div className="mt-2 flex items-center gap-1.5">
+              <div className="h-1 w-16 overflow-hidden rounded-full bg-[var(--ring-track)]">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${progress * 100}%`,
+                    background: theme.gradient,
+                  }}
+                />
+              </div>
+              <span className="text-[9px] font-mono text-[var(--fg-subtle)]">
+                {Math.round(progress * 100)}%
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -599,6 +794,15 @@ export function QuickTimer({
             <IconFlag width={13} height={13} />
             Checkpoint
           </button>
+          <label className="inline-flex items-center gap-1.5 cursor-pointer shrink-0" title="Hide seconds in checkpoint display">
+            <input
+              type="checkbox"
+              checked={timer.hideCheckpointSeconds ?? false}
+              onChange={(e) => onToggleHideSeconds?.(e.target.checked)}
+              className="rounded border-[var(--card-border)]"
+            />
+            <span className="text-[10px] font-mono text-[var(--fg-subtle)]">Hide sec</span>
+          </label>
         </div>
       )}
 
@@ -606,12 +810,17 @@ export function QuickTimer({
       {laps.length > 0 && (
         <div className="mt-6 w-full max-w-md rounded-2xl border border-[var(--card-border)] bg-[var(--surface)]/70 p-3">
           <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--fg-subtle)] mb-2 px-1">
-            Checkpoints ({laps.length}) · click name to edit
+            Checkpoints ({laps.length}) · click name to edit · time between = shown
           </div>
           <div className="max-h-32 overflow-y-auto space-y-1">
             {laps.map((lap, idx) => {
               const defaultLabel = `#${laps.length - idx}`;
               const isEditing = editingLapId === lap.id;
+              // Calculate time since previous checkpoint
+              const prevLap = idx < laps.length - 1 ? laps[idx + 1] : null;
+              const timeSinceLast = prevLap
+                ? lap.timestamp - prevLap.timestamp
+                : lap.timestamp - (timer.laps?.[laps.length - 1]?.timestamp || timer.durationMs - lap.elapsedMs);
               return (
                 <div
                   key={lap.id}
@@ -651,12 +860,29 @@ export function QuickTimer({
                       {lap.name ? lap.name : defaultLabel}
                     </button>
                   )}
-                  <span className="text-[var(--fg)]">
-                    +{formatTimerMs(lap.elapsedMs)}
-                  </span>
-                  <span className="text-[var(--fg-muted)]">
-                    {formatTimerMs(lap.remainingMs)} left
-                  </span>
+                  <div className="flex items-center gap-2 text-[var(--fg-muted)]">
+                    {idx < laps.length - 1 && (
+                      <span className="text-[10px] opacity-70">
+                        +{timer.hideCheckpointSeconds ? formatTimerMsNoSeconds(timeSinceLast) : formatTimerMs(timeSinceLast)}
+                      </span>
+                    )}
+                    <span className="text-[var(--fg)]">
+                      +{timer.hideCheckpointSeconds ? formatTimerMsNoSeconds(lap.elapsedMs) : formatTimerMs(lap.elapsedMs)}
+                    </span>
+                    <span className="text-[var(--fg-muted)]">
+                      {timer.hideCheckpointSeconds ? formatTimerMsNoSeconds(lap.remainingMs) : formatTimerMs(lap.remainingMs)} left
+                    </span>
+                    {idx < laps.length - 1 && laps.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteLap(lap.id)}
+                        className="text-[10px] text-[var(--fg-subtle)] hover:text-rose-400 transition cursor-pointer"
+                        title="Remove checkpoint"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -728,9 +954,13 @@ export function QuickTimer({
         {(
           [
             { id: "none", label: "Off" },
-            { id: "brown", label: "Brown Noise" },
-            { id: "rain", label: "Soft Rain" },
-            { id: "binaural", label: "Alpha Focus" },
+            { id: "brown", label: "Brown" },
+            { id: "rain", label: "Rain" },
+            { id: "binaural", label: "Alpha" },
+            { id: "forest", label: "Forest" },
+            { id: "ocean", label: "Ocean" },
+            { id: "fireplace", label: "Fire" },
+            { id: "cafe", label: "Cafe" },
           ] as const
         ).map((s) => (
           <button
@@ -831,6 +1061,9 @@ export function QuickTimer({
           </button>
         </form>
       )}
+
+      {/* Spaced Repetition Chart */}
+      <SpacedRepetition theme={timer.theme} />
     </div>
   );
 }

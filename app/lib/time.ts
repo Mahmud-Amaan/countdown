@@ -208,6 +208,17 @@ export function formatTimerMs(ms: number): string {
   return `${pad2(minutes)}:${pad2(seconds)}`;
 }
 
+/** Format timer without seconds for cleaner display */
+export function formatTimerMsNoSeconds(ms: number): string {
+  const clamped = Math.max(0, ms);
+  const hours = Math.floor(clamped / MS_HOUR);
+  const minutes = Math.floor((clamped % MS_HOUR) / MS_MINUTE);
+  if (hours > 0) {
+    return `${pad2(hours)}h ${pad2(minutes)}m`;
+  }
+  return `${pad2(minutes)}m`;
+}
+
 /** Generate a valid .ics calendar file string for downloading */
 export function generateIcs(event: CountdownEvent): string {
   const target = new Date(event.targetIso);

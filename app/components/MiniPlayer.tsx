@@ -41,6 +41,10 @@ const SOUNDSCAPE_LABELS: Record<SoundscapeId, string> = {
   brown: "Brown",
   rain: "Rain",
   binaural: "Alpha",
+  forest: "Forest",
+  ocean: "Ocean",
+  fireplace: "Fire",
+  cafe: "Cafe",
 };
 
 export function MiniPlayer({
