@@ -162,6 +162,8 @@ export interface QuickTimerState {
   checkpoints?: Checkpoint[];
   /** Hide seconds in checkpoint display */
   hideCheckpointSeconds?: boolean;
+  /** Reverse timer: count up from 00:00 to durationMs */
+  countUp?: boolean;
 }
 
 export interface Checkpoint {

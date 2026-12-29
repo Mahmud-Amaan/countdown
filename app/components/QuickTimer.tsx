@@ -50,6 +50,7 @@ interface QuickTimerProps {
   onOpenHistory: () => void;
   onDeleteLap: (id: string) => void;
   onToggleHideSeconds?: (hide: boolean) => void;
+  onToggleCountUp?: () => void;
   soundscape: SoundscapeId;
   onChangeSoundscape: (id: SoundscapeId) => void;
   onSetDailyGoal: (minutes: number) => void;
@@ -92,6 +93,7 @@ export function QuickTimer({
   onOpenHistory,
   onDeleteLap,
   onToggleHideSeconds,
+  onToggleCountUp,
   soundscape,
   onChangeSoundscape,
   onSetDailyGoal,
@@ -192,11 +194,10 @@ export function QuickTimer({
           <button
             type="button"
             onClick={onTogglePomodoro}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${
-              timer.pomodoroEnabled
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${timer.pomodoroEnabled
                 ? "border-[var(--accent)] bg-[var(--surface-elevated)] text-[var(--accent)]"
                 : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
-            }`}
+              }`}
           >
             <span
               className="h-2 w-2 rounded-full"
@@ -212,11 +213,10 @@ export function QuickTimer({
           type="button"
           onClick={() => setShowGoalEditor((v) => !v)}
           title="Click to customize daily study target"
-          className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs transition cursor-pointer ${
-            showGoalEditor || dailyPctExact >= 100
+          className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs transition cursor-pointer ${showGoalEditor || dailyPctExact >= 100
               ? "border-[var(--accent)] bg-[var(--surface-elevated)] text-[var(--fg)]"
               : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:border-[var(--accent)]"
-          }`}
+            }`}
         >
           {/* Mini SVG Daily Target Ring */}
           <svg width="16" height="16" viewBox="0 0 20 20" className="-rotate-90 shrink-0">
@@ -337,11 +337,10 @@ export function QuickTimer({
                   key={hrs}
                   type="button"
                   onClick={() => onSetDailyGoal(hrs * 60)}
-                  className={`rounded-full border px-3 py-1.5 text-xs font-mono transition cursor-pointer ${
-                    active
+                  className={`rounded-full border px-3 py-1.5 text-xs font-mono transition cursor-pointer ${active
                       ? "border-[var(--fg)] bg-[var(--fg)] text-[var(--bg)] shadow-sm"
                       : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:border-[var(--accent)]"
-                  }`}
+                    }`}
                 >
                   {hrs}h
                 </button>
@@ -443,9 +442,9 @@ export function QuickTimer({
                   const pct =
                     rec.targetMinutes > 0
                       ? Math.min(
-                          100,
-                          Math.round((rec.completedMinutes / rec.targetMinutes) * 100)
-                        )
+                        100,
+                        Math.round((rec.completedMinutes / rec.targetMinutes) * 100)
+                      )
                       : 0;
                   const dateLabel = new Date(`${rec.date}T12:00:00`).toLocaleDateString(
                     undefined,
@@ -502,11 +501,10 @@ export function QuickTimer({
                   key={phase.id}
                   type="button"
                   onClick={() => onSelectPhase(phase.id)}
-                  className={`rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer ${
-                    active
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition cursor-pointer ${active
                       ? "bg-[var(--fg)] text-[var(--bg)]"
                       : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
-                  }`}
+                    }`}
                 >
                   {phase.label}
                 </button>
@@ -520,9 +518,8 @@ export function QuickTimer({
               return (
                 <span
                   key={idx}
-                  className={`h-2 w-2 rounded-full transition-all ${
-                    isCurrent ? "scale-125" : ""
-                  }`}
+                  className={`h-2 w-2 rounded-full transition-all ${isCurrent ? "scale-125" : ""
+                    }`}
                   style={{
                     background:
                       filled || isCurrent ? theme.accent : "var(--ring-track)",
@@ -562,13 +559,12 @@ export function QuickTimer({
             return (
               <div
                 key={p.id}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
-                  isCurrent
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${isCurrent
                     ? "border-[var(--accent)] bg-[var(--surface-elevated)] text-[var(--fg)]"
                     : isDone
-                    ? "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-subtle)] line-through opacity-60"
-                    : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)]"
-                }`}
+                      ? "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-subtle)] line-through opacity-60"
+                      : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)]"
+                  }`}
               >
                 <span className="font-mono text-[10px] opacity-70">
                   {idx + 1}.
@@ -659,9 +655,8 @@ export function QuickTimer({
                     strokeWidth={1.5}
                   />
                   <g
-                    transform={`translate(${cx + Math.cos(rad) * (radius + 22)}, ${
-                      cy + Math.sin(rad) * (radius + 22)
-                    }) rotate(90)`}
+                    transform={`translate(${cx + Math.cos(rad) * (radius + 22)}, ${cy + Math.sin(rad) * (radius + 22)
+                      }) rotate(90)`}
                   >
                     <text
                       textAnchor="middle"
@@ -682,14 +677,17 @@ export function QuickTimer({
 
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           <div
-            className={`font-mono text-5xl sm:text-6xl font-semibold tracking-tight tabular-nums text-[var(--fg)] ${
-              isFinalTen ? "animate-precision-pulse" : ""
-            }`}
+            className={`font-mono text-5xl sm:text-6xl font-semibold tracking-tight tabular-nums text-[var(--fg)] ${isFinalTen ? "animate-precision-pulse" : ""
+              }`}
           >
-            {timer.hideCheckpointSeconds && timer.status === "running"
-              ? formatTimerMsNoSeconds(remainingMs)
-              : formatTimerMs(remainingMs)
-            }
+            {(() => {
+              const displayMs = timer.countUp
+                ? Math.max(0, timer.durationMs - remainingMs)
+                : remainingMs;
+              return timer.hideCheckpointSeconds && timer.status === "running"
+                ? formatTimerMsNoSeconds(displayMs)
+                : formatTimerMs(displayMs);
+            })()}
           </div>
           <div
             className="mt-2 text-xs font-medium uppercase tracking-[0.22em]"
@@ -705,13 +703,26 @@ export function QuickTimer({
                 ? "Final Seconds"
                 : "Running"
               : timer.status === "paused"
-              ? "Paused"
-              : timer.status === "completed"
-              ? "Complete!"
-              : "Ready"}
+                ? "Paused"
+                : timer.status === "completed"
+                  ? "Complete!"
+                  : "Ready"}
           </div>
-          <div className="mt-1 text-[10px] font-mono text-[var(--fg-subtle)]">
-            {Math.round(progress * 100)}% elapsed
+          <div className="mt-1 flex items-center gap-2 text-[10px] font-mono text-[var(--fg-subtle)]">
+            <span>{Math.round(progress * 100)}% elapsed</span>
+            {onToggleCountUp && (
+              <button
+                type="button"
+                onClick={onToggleCountUp}
+                title="Toggle reverse count-up timer (00:00 → target)"
+                className={`rounded-full border px-2 py-0.5 text-[10px] font-mono transition cursor-pointer ${timer.countUp
+                    ? "border-[var(--accent)] text-[var(--accent)] bg-[var(--surface-elevated)]"
+                    : "border-[var(--card-border)] text-[var(--fg-subtle)] hover:text-[var(--fg)]"
+                  }`}
+              >
+                {timer.countUp ? "↑ Count Up" : "↓ Countdown"}
+              </button>
+            )}
           </div>
           {/* Dynamic progress indicator */}
           {timer.status === "running" && (
@@ -931,11 +942,10 @@ export function QuickTimer({
                 key={r.id}
                 type="button"
                 onClick={() => setReflectionRating(r.id)}
-                className={`flex-1 rounded-full border py-1.5 text-xs font-medium transition cursor-pointer ${
-                  reflectionRating === r.id
+                className={`flex-1 rounded-full border py-1.5 text-xs font-medium transition cursor-pointer ${reflectionRating === r.id
                     ? "border-[var(--fg)] bg-[var(--fg)] text-[var(--bg)]"
                     : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)]"
-                }`}
+                  }`}
               >
                 {r.label}
               </button>
@@ -986,11 +996,10 @@ export function QuickTimer({
               stopAudioTrack();
               onChangeSoundscape(s.id);
             }}
-            className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-              soundscape === s.id && !playingTrackId
+            className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${soundscape === s.id && !playingTrackId
                 ? "border-[var(--accent)] bg-[var(--surface-elevated)] text-[var(--accent)]"
                 : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
-            }`}
+              }`}
           >
             {s.label}
           </button>
@@ -999,11 +1008,10 @@ export function QuickTimer({
         <button
           type="button"
           onClick={() => setShowDistractionAudio((v) => !v)}
-          className={`rounded-full border px-3 py-1 text-[11px] font-medium transition cursor-pointer ${
-            showDistractionAudio || playingTrackId
+          className={`rounded-full border px-3 py-1 text-[11px] font-medium transition cursor-pointer ${showDistractionAudio || playingTrackId
               ? "border-rose-400/60 bg-rose-500/15 text-rose-300"
               : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)]"
-          }`}
+            }`}
         >
           Distractions{playingTrackId ? " · Playing" : ""}
         </button>
@@ -1037,11 +1045,10 @@ export function QuickTimer({
               return (
                 <div
                   key={track.id}
-                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition ${
-                    isPlaying
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition ${isPlaying
                       ? "border-[var(--accent)] bg-[var(--surface)]"
                       : "border-[var(--card-border)] bg-[var(--surface)]/60"
-                  }`}
+                    }`}
                 >
                   <button
                     type="button"
@@ -1224,11 +1231,10 @@ export function QuickTimer({
               key={preset.minutes}
               type="button"
               onClick={() => onSelectPreset(preset.minutes, preset.name)}
-              className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${
-                isCurrent
+              className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition cursor-pointer ${isCurrent
                   ? "border-[var(--fg)] bg-[var(--fg)] text-[var(--bg)]"
                   : "border-[var(--card-border)] bg-[var(--surface)] text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--surface-hover)]"
-              }`}
+                }`}
             >
               {preset.label}
             </button>

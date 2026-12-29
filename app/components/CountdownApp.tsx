@@ -1027,6 +1027,14 @@ export function CountdownApp() {
     }));
   }, []);
 
+  const handleToggleCountUp = useCallback(() => {
+    setTimer((prev) => {
+      const next = !prev.countUp;
+      showToast(next ? "Reverse timer: Count Up (00:00 → target)" : "Timer: Countdown mode");
+      return { ...prev, countUp: next };
+    });
+  }, [showToast]);
+
   const handleToggleHideSeconds = useCallback((hide: boolean) => {
     setTimer((prev) => ({ ...prev, hideCheckpointSeconds: hide }));
   }, []);
@@ -1955,6 +1963,7 @@ export function CountdownApp() {
                 onRenameLap={handleRenameLap}
                 onDeleteLap={handleDeleteLap}
                 onToggleHideSeconds={handleToggleHideSeconds}
+                onToggleCountUp={handleToggleCountUp}
                 onUpdateObjective={handleUpdateObjective}
                 onNextSequencePhase={handleNextSequencePhase}
                 onOpenModels={() => {

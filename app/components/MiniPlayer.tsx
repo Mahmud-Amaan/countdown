@@ -151,7 +151,11 @@ export function MiniPlayer({
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center">
               <div className="font-mono text-2xl font-bold tabular-nums tracking-tight text-[var(--fg)]">
-                {formatTimerMs(remainingMs)}
+                {formatTimerMs(
+                  timer.countUp
+                    ? Math.max(0, timer.durationMs - remainingMs)
+                    : remainingMs
+                )}
               </div>
               <div
                 className="mt-0.5 text-[9px] font-mono uppercase tracking-[0.2em]"

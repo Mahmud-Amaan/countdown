@@ -119,6 +119,22 @@ export function playChime(style: ChimeStyle = "chime"): void {
 // --- Ambient Focus Soundscape Synthesizer (Web Audio API) ---
 let activeSoundscapeStop: (() => void) | null = null;
 let activeAudioEl: HTMLAudioElement | null = null;
+let activeYoutubeIframe: HTMLIFrameElement | null = null;
+
+export function extractYouTubeId(url: string): string | null {
+  try {
+    const trimmed = url.trim();
+    const shortMatch = trimmed.match(/youtu\.be\/([a-zA-Z0-9_-]{11})/);
+    if (shortMatch) return shortMatch[1];
+    const watchMatch = trimmed.match(/[?&]v=([a-zA-Z0-9_-]{11})/);
+    if (watchMatch) return watchMatch[1];
+    const embedMatch = trimmed.match(/youtube\.com\/(?:embed|shorts|live)\/([a-zA-Z0-9_-]{11})/);
+    if (embedMatch) return embedMatch[1];
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export interface DistractionTrack {
   id: string;
@@ -162,6 +178,31 @@ export const DEFAULT_DISTRACTION_TRACKS: DistractionTrack[] = [
     name: "MOTIVTION!!!",
     src: "/musics/You vs You..mp3",
   },
+  {
+    id: "trk-vinland-2",
+    name: "u have to get this!",
+    src: "https://www.youtube.com/watch?v=nkTj2Hk6nEc",
+  },
+  {
+    id: "trk-violet",
+    name: "relaxing?",
+    src: "https://www.youtube.com/watch?v=loSsGeiTKQ0&list=PL6bZXt6yywSTThHcJnKorUfiHMuRNVtJY&index=71",
+  },
+  {
+    id: "trk-tonikawa",
+    name: "singe..",
+    src: "https://www.youtube.com/watch?v=1dVfPq0wnrA",
+  },
+  {
+    id: "trk-yosabi-romance",
+    name: ">_<",
+    src: "https://www.youtube.com/watch?v=reINsbFQfrM&list=PL6bZXt6yywSQrNz4UOV3LZFGzwHoSaj6M&index=14",
+  },
+  {
+    id: "trk-world-end",
+    name: "end?",
+    src: "https://www.youtube.com/watch?v=M53gBWkk2WM&list=PL6bZXt6yywSQrNz4UOV3LZFGzwHoSaj6M&index=6",
+  },
 ];
 
 export function stopAudioTrack(): void {
@@ -174,12 +215,34 @@ export function stopAudioTrack(): void {
     }
     activeAudioEl = null;
   }
+  if (activeYoutubeIframe) {
+    try {
+      activeYoutubeIframe.remove();
+    } catch {
+      // ignore
+    }
+    activeYoutubeIframe = null;
+  }
 }
 
 export function playAudioTrack(src: string): void {
   stopSoundscape();
   stopAudioTrack();
   if (typeof window === "undefined") return;
+
+  const ytId = extractYouTubeId(src);
+  if (ytId) {
+    const iframe = document.createElement("iframe");
+    iframe.src = `https://www.youtube.com/embed/${ytId}?autoplay=1&loop=1&playlist=${ytId}&controls=0&playsinline=1&enablejsapi=1`;
+    iframe.allow = "autoplay; encrypted-media";
+    iframe.title = "YouTube Audio";
+    iframe.style.cssText =
+      "position:fixed;width:1px;height:1px;opacity:0.001;pointer-events:none;left:-9999px;bottom:0;border:0;";
+    document.body.appendChild(iframe);
+    activeYoutubeIframe = iframe;
+    return;
+  }
+
   const audio = new Audio(src);
   audio.loop = true;
   audio.volume = 0.65;
